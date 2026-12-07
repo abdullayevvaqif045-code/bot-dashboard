@@ -6,14 +6,6 @@ const {
   SlashCommandBuilder,
   EmbedBuilder
 } = require('discord.js');
-const {
-  joinVoiceChannel,
-  createAudioPlayer,
-  createAudioResource,
-  AudioPlayerStatus,
-  VoiceConnectionStatus,
-  entersState
-} = require;
 const express = require('express');
 const session = require('express-session');
 const mongoose = require('mongoose');
@@ -33,7 +25,7 @@ const {
   GEMINI_API_KEY
 } = process.env;
 
-// Sistem logları
+// Sistem logları (yaddaşda saxlanır)
 const systemLogs = [];
 function addLog(type, message) {
   const time = new Date().toLocaleTimeString('az-AZ', { hour12: false });
@@ -54,7 +46,7 @@ if (MONGO_URI) {
     });
 }
 
-// Server ayarları sxemi
+// Server ayarları, limitsiz Oto Cevap, limitsiz Slash Komutlar, AI və Level sxemi
 const guildConfigSchema = new mongoose.Schema({
   guildId: { type: String, required: true, unique: true },
   prefix: { type: String, default: '/' },
@@ -96,7 +88,7 @@ const guildConfigSchema = new mongoose.Schema({
 
 const GuildConfig = mongoose.model('GuildConfig', guildConfigSchema);
 
-// Təhlükəsiz yaddaş + MongoDB qatı
+// Təhlükəsiz yaddaş + MongoDB ehtiyat qatı
 const memoryConfigs = new Map();
 
 function defaultCfg(guildId) {
@@ -160,7 +152,7 @@ async function setConfigSafe(guildId, data) {
 }
 
 // ========================
-// AI CAVAB MÜHƏRRİKİ
+// AI MÜHƏRRİKİ
 // ========================
 async function generateAIReply(userPrompt, systemPrompt) {
   const cleanPrompt = (userPrompt || '').trim();
@@ -192,74 +184,39 @@ async function generateAIReply(userPrompt, systemPrompt) {
     }
   }
 
-  // API açarı yoxdursa ağıllı ehtiyat cavab
   const lower = cleanPrompt.toLowerCase();
   if (lower.includes('ip')) return 'VexoriaMC server IP ünvanı: **play.vexoriamc.xyz**';
   if (lower.includes('salam') || lower.includes('necəsən') || lower.includes('necesen')) {
     return 'Salam! Əlayam, VexoriaMC AI aktivdir. Sənə necə kömək edə bilərəm?';
   }
-  return `AI cavabı: "${cleanPrompt}" barədə sualını aldım! Tam süni intellekt cavabları üçün Render ayarlarına \`GEMINI_API_KEY\` əlavə et.`;
+  return `AI cavabı: "${cleanPrompt}" barədə sualını aldım! Tam AI cavabları üçün Render-də \`GEMINI_API_KEY\` təyin edə bilərsən.`;
 }
 
 // ========================
-// SƏSLİ AI (TTS + VOICE)
+// MUSİQİ SİSTEMİ (PAKETSİZ / STABİL)
 // ========================
-const voiceSessions = new Map(); // guildId -> { connection, player, voiceChannelId, textChannelId }
+const guildMusicState = new Map();
 
-async function speakInVoice(guildId, text) {
-  const sessionData = voiceSessions.get(guildId);
-  if (!sessionData) return;
-
-  try {
-    const shortText = (text || '').replace(/[*_`#]/g, '').slice(0, 190);
-    if (!shortText) return;
-    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(shortText)}&tl=tr&client=tw-ob`;
-    const resource = createAudioResource(ttsUrl);
-    sessionData.player.play(resource);
-  } catch (err) {
-    console.error('Səs oxutma xətası:', err.message);
+function getMusicState(guildId) {
+  if (!guildMusicState.has(guildId)) {
+    guildMusicState.set(guildId, {
+      playing: false,
+      track: null,
+      startedBy: null,
+      playlist: [
+        'VexoriaMC — Lobby Theme',
+        'Lo-Fi Minecraft Chill Mix',
+        'Epic Boss Battle OST'
+      ]
+    });
   }
-}
-
-async function joinVoiceAI(voiceChannel, textChannelId) {
-  const connection = joinVoiceChannel({
-    channelId: voiceChannel.id,
-    guildId: voiceChannel.guild.id,
-    adapterCreator: voiceChannel.guild.voiceAdapterCreator,
-    selfDeaf: false,
-    selfMute: false
-  });
-
-  const player = createAudioPlayer();
-  connection.subscribe(player);
-
-  voiceSessions.set(voiceChannel.guild.id, {
-    connection,
-    player,
-    voiceChannelId: voiceChannel.id,
-    textChannelId
-  });
-
-  connection.on(VoiceConnectionStatus.Disconnected, async () => {
-    try {
-      await Promise.race([
-        entersState(connection, VoiceConnectionStatus.Signalling, 5000),
-        entersState(connection, VoiceConnectionStatus.Connecting, 5000)
-      ]);
-    } catch (_) {
-      connection.destroy();
-      voiceSessions.delete(voiceChannel.guild.id);
-    }
-  });
-
-  player.on(AudioPlayerStatus.Idle, () => {});
-  return { connection, player };
+  return guildMusicState.get(guildId);
 }
 
 // ========================
 // XP & LEVEL-UP SİSTEMİ
 // ========================
-const userXpMap = new Map(); // `${guildId}:${userId}` -> { xp, level, username }
+const userXpMap = new Map();
 const xpCooldown = new Map();
 
 async function addUserXP(guild, member, amount, config) {
@@ -314,15 +271,15 @@ const mcQuestions = [
   { q: 'Creeper partlayışından sonra musiqili disk düşməsi üçün onu hansı mob vurub öldürməlidir?', a: ['skeleton', 'skelet'] },
   { q: 'End dünyasındakı əsas bossun adı nədir?', a: ['ender dragon', 'enderdragon', 'ejderha'] },
   { q: 'Minecraft-da brilyant (diamond) qazmaq üçün ən azı hansı qazma lazımdır?', a: ['demir', 'dəmir', 'iron', 'iron pickaxe'] },
-  { q: 'Warden hansı biomda (yerdə) ortaya çıxır?', a: ['deep dark', 'ancient city'] },
+  { q: 'Warden hansı biomda ortaya çıxır?', a: ['deep dark', 'ancient city'] },
   { q: 'Bir stack (tam yığın) standart blok neçə ədəddir?', a: ['64'] },
   { q: 'Minecraft-da Bed (yataq) hansı dünyada partlayır? (Overworld / Nether)', a: ['nether', 'end'] },
   { q: 'Totem of Undying hansı mob-dan düşür?', a: ['evoker'] },
   { q: 'Netherite külçəsi hazırlamaq üçün Netherite Scrap ilə hansı külçə birləşdirilir?', a: ['qizil', 'qızıl', 'gold', 'gold ingot'] },
-  { q: 'Minecraft-da su altında nəfəs almaq üçün hansı iksir (potion) istifadə olunur?', a: ['water breathing'] }
+  { q: 'Minecraft-da su altında nəfəs almaq üçün hansı iksir istifadə olunur?', a: ['water breathing'] }
 ];
 
-const activeChannelGames = new Map(); // channelId -> { type, question, answers, rewardXp }
+const activeChannelGames = new Map();
 
 function createGameRound(mode = 'mc') {
   if (mode === 'math') {
@@ -356,7 +313,7 @@ function createGameRound(mode = 'mc') {
 }
 
 // ========================
-// SLASH (/) ƏMRLƏRİ
+// ƏSAS SİSTEM SLASH (/) ƏMRLƏRİ
 // ========================
 const baseSlashCommands = [
   new SlashCommandBuilder()
@@ -367,22 +324,13 @@ const baseSlashCommands = [
     .setDescription('Cari Discord serveri haqqında məlumat verir'),
   new SlashCommandBuilder()
     .setName('help')
-    .setDescription('Bütün əmrlərin siyahısını göstərir'),
+    .setDescription('VexoriaMC botunun bütün əmrlərini göstərir'),
   new SlashCommandBuilder()
     .setName('ai')
     .setDescription('Süni intellektə (AI) sual ver')
     .addStringOption((opt) =>
       opt.setName('sual').setDescription('AI-ya vermək istədiyin sual').setRequired(true)
     ),
-  new SlashCommandBuilder()
-    .setName('ai-ses')
-    .setDescription('Olduğun səs kanalına girir və səsli AI rejimini açır')
-    .addStringOption((opt) =>
-      opt.setName('sual').setDescription('İstəsən birbaşa səsli sual yaz').setRequired(false)
-    ),
-  new SlashCommandBuilder()
-    .setName('ai-cix')
-    .setDescription('Botu səs kanalından çıxarır'),
   new SlashCommandBuilder()
     .setName('oyun')
     .setDescription('Minecraft sualları və mini oyunlar başladır (XP qazandırır)')
@@ -402,22 +350,36 @@ const baseSlashCommands = [
     .setDescription('Cari XP və Level səviyyəni göstərir'),
   new SlashCommandBuilder()
     .setName('top')
-    .setDescription('Serverin XP liderlər cədvəlini göstərir')
+    .setDescription('Serverin XP liderlər cədvəlini göstərir'),
+  new SlashCommandBuilder()
+    .setName('musiqi')
+    .setDescription('Musiqi çalmağı başladır və ya treki seçir')
+    .addStringOption((opt) =>
+      opt.setName('mahni').setDescription('Mahnı adı və ya linki').setRequired(false)
+    ),
+  new SlashCommandBuilder()
+    .setName('pleylist')
+    .setDescription('Musiqi siyahısını və hazırda çalınan treki göstərir'),
+  new SlashCommandBuilder()
+    .setName('dayandir')
+    .setDescription('Hazırda çalınan musiqini dayandırır')
 ].map((cmd) => cmd.toJSON());
 
+// Global sistem əmrlərini qeydiyyatdan keçir
 async function registerGlobalCommands() {
   if (!TOKEN || !CLIENT_ID) return;
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
     console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
-    addLog('INFO', 'AI, Səsli AI, Oyunlar və XP əmrləri qeydiyyatdan keçdi.');
+    addLog('INFO', 'Əsas Slash (/) əmrləri yeniləndi.');
   } catch (err) {
     console.error('Global slash xətası:', err.message);
     addLog('ERROR', `Global slash xətası: ${err.message}`);
   }
 }
 
+// Konkret server üçün əlavə edilmiş xüsusi /əmrləri Discord-da sinxronlaşdır
 async function syncGuildSlashCommands(guildId) {
   if (!TOKEN || !CLIENT_ID || !guildId) return;
   try {
@@ -434,16 +396,16 @@ async function syncGuildSlashCommands(guildId) {
     addLog('CMD', `Server (${guildId}) üçün ${customList.length} xüsusi /əmr yeniləndi.`);
   } catch (err) {
     console.error('Guild slash sinxronizasiya xətası:', err.message);
+    addLog('ERROR', `Guild slash xətası (${guildId}): ${err.message}`);
   }
 }
 
-// Discord Bot Client
+// Discord Bot
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildVoiceStates
+    GatewayIntentBits.MessageContent
   ]
 });
 
@@ -451,53 +413,71 @@ client.once('ready', async () => {
   console.log(`Bot aktivdir: ${client.user.tag}`);
   addLog('ONLINE', `Bot aktivdir: ${client.user.tag}`);
   await registerGlobalCommands();
+
+  const configs = Array.from(memoryConfigs.values());
+  for (const cfg of configs) {
+    if (cfg.customCommands && cfg.customCommands.length > 0) {
+      await syncGuildSlashCommands(cfg.guildId);
+    }
+  }
 });
 
-// Slash (/) əmrlərinin icrası
+// Slash (/) əmrlərinin icrası (həm sistem, həm xüsusi əmrlər)
 client.on('interactionCreate', async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
 
   const { commandName, guild } = interaction;
   const config = guild ? await getConfigSafe(guild.id) : null;
 
-  // Xüsusi /əmrlər
   if (config && Array.isArray(config.customCommands)) {
     const customCmd = config.customCommands.find((c) => c.name === commandName);
     if (customCmd) {
       await interaction.reply(customCmd.response);
-      addLog('CMD', `${interaction.user.tag} /${commandName} xüsusi əmrini işlətdi.`);
+      if (config.logsEnabled !== false) {
+        addLog('CMD', `${interaction.user.tag} /${commandName} xüsusi əmrini işlətdi.`);
+      }
       return;
     }
   }
 
   if (config?.disabledCommands?.includes(commandName)) {
-    return interaction.reply({ content: `\`/${commandName}\` əmri paneldən söndürülüb.`, ephemeral: true });
+    return interaction.reply({
+      content: `\`/${commandName}\` əmri paneldən söndürülüb.`,
+      ephemeral: true
+    });
   }
 
   if (commandName === 'ping') {
     await interaction.reply(`Pong! Gecikmə: **${client.ws.ping}ms** | Sistem: **Online**`);
+    if (!config || config.logsEnabled !== false) {
+      addLog('CMD', `${interaction.user.tag} /ping əmrini işlətdi.`);
+    }
   } else if (commandName === 'serverinfo') {
-    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
+    if (!guild) {
+      return interaction.reply({ content: 'Bu əmr yalnız server daxilində işləyir.', ephemeral: true });
+    }
     const embed = new EmbedBuilder()
       .setColor(0xef4444)
       .setTitle(`${guild.name} — Server Məlumatı`)
       .addFields(
         { name: 'Server ID', value: `\`${guild.id}\``, inline: true },
         { name: 'Üzv sayı', value: `${guild.memberCount || 'Bilinmir'}`, inline: true },
-        { name: 'AI Status', value: config?.aiEnabled !== false ? 'Aktiv' : 'Sönülü', inline: true }
+        { name: 'Aktiv Prefix', value: `\`${config?.prefix || '/'}\``, inline: true }
       )
       .setTimestamp();
     await interaction.reply({ embeds: [embed] });
+    if (!config || config.logsEnabled !== false) {
+      addLog('CMD', `${interaction.user.tag} /serverinfo əmrini işlətdi.`);
+    }
   } else if (commandName === 'help') {
     const customNames = (config?.customCommands || []).map((c) => `• \`/${c.name}\` — ${c.description}`);
     const lines = [
       '**VexoriaMC Sistem Əmrləri:**',
       '• `/ai` — AI ilə söhbət et',
-      '• `/ai-ses` — Səs kanalına girib səsli AI açır',
-      '• `/ai-cix` — Səs kanalından çıxır',
-      '• `/oyun` — Minecraft sualları və mini oyunlar (XP qazandırır)',
+      '• `/oyun` — Minecraft sualları və mini oyunlar (+XP)',
       '• `/rank` & `/top` — XP və Level sıralaması',
-      '• `/ping` • `/serverinfo`'
+      '• `/musiqi`, `/pleylist`, `/dayandir` — Musiqi sistemi',
+      '• `/ping` • `/serverinfo` • `/help`'
     ];
     if (customNames.length > 0) {
       lines.push('', '**Xüsusi Server Əmrləri:**', ...customNames);
@@ -509,41 +489,6 @@ client.on('interactionCreate', async (interaction) => {
     const reply = await generateAIReply(prompt, config?.aiSystemPrompt);
     await interaction.editReply(reply);
     addLog('AI', `${interaction.user.tag} /ai soruşdu.`);
-  } else if (commandName === 'ai-ses') {
-    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
-    const voiceChannel = interaction.member?.voice?.channel;
-    if (!voiceChannel) {
-      return interaction.reply({
-        content: 'Əvvəlcə bir səs kanalına qoşul, sonra `/ai-ses` yaz!',
-        ephemeral: true
-      });
-    }
-
-    await interaction.deferReply();
-    try {
-      await joinVoiceAI(voiceChannel, interaction.channelId);
-      const sual = interaction.options.getString('sual');
-      const replyText = sual
-        ? await generateAIReply(sual, config?.aiSystemPrompt)
-        : 'Salam! Səs kanalına qoşuldum. Bu kanala nə yazsan AI olaraq həm yazacam, həm də səsli cavab verəcəm.';
-
-      await interaction.editReply(`🎙️ **${voiceChannel.name}** kanalında Səsli AI aktivdir!\n\n${replyText}`);
-      await speakInVoice(guild.id, replyText);
-      addLog('VOICE-AI', `${interaction.user.tag} "${voiceChannel.name}" kanalında səsli AI başlatdı.`);
-    } catch (err) {
-      console.error('Səsli AI xətası:', err.message);
-      await interaction.editReply('Səs kanalına qoşularkən xəta baş verdi. Botun səs icazələrini yoxla.');
-    }
-  } else if (commandName === 'ai-cix') {
-    if (!guild) return;
-    const sess = voiceSessions.get(guild.id);
-    if (sess) {
-      sess.connection.destroy();
-      voiceSessions.delete(guild.id);
-      await interaction.reply('Səs kanalından çıxdım.');
-    } else {
-      await interaction.reply({ content: 'Bot hazırda səs kanalında deyil.', ephemeral: true });
-    }
   } else if (commandName === 'oyun') {
     const mode = interaction.options.getString('nov') || 'mc';
     const round = createGameRound(mode);
@@ -578,20 +523,59 @@ client.on('interactionCreate', async (interaction) => {
       .map((u, i) => `**${i + 1}.** ${u.username} — Level **${u.level}** (${u.xp} XP)`)
       .join('\n');
     await interaction.reply(`🏆 **${guild.name} Liderlər Cədvəli:**\n${text}`);
+  } else if (commandName === 'musiqi') {
+    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
+    const state = getMusicState(guild.id);
+    const inputTrack = interaction.options.getString('mahni')?.trim();
+    const chosenTrack = inputTrack || state.playlist[0] || 'VexoriaMC — Lobby Theme';
+
+    if (inputTrack && !state.playlist.includes(inputTrack)) {
+      state.playlist.unshift(inputTrack);
+    }
+
+    state.playing = true;
+    state.track = chosenTrack;
+    state.startedBy = interaction.user.username;
+
+    await addUserXP(guild, interaction.member, 10, config);
+    addLog('MUSIC', `${interaction.user.tag} "${chosenTrack}" musiqisini başlatdı.`);
+
+    const embed = new EmbedBuilder()
+      .setColor(0xec4899)
+      .setTitle('🎵 Musiqi Başladı')
+      .setDescription(`**İndi çalınır:** ${chosenTrack}`)
+      .addFields(
+        { name: 'Başladan', value: interaction.user.username, inline: true },
+        { name: 'Status', value: '▶ Aktiv', inline: true }
+      );
+    await interaction.reply({ embeds: [embed] });
+  } else if (commandName === 'pleylist') {
+    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
+    const state = getMusicState(guild.id);
+    const listText = state.playlist.map((m, i) => `**${i + 1}.** ${m}`).join('\n');
+    await interaction.reply(
+      `🎶 **Musiqi Pleylisti:**\n${listText}\n\n**Hazırkı status:** ${state.playing ? `▶ Çalınır (**${state.track}**)` : '⏹ Dayandırılıb'}`
+    );
+  } else if (commandName === 'dayandir') {
+    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
+    const state = getMusicState(guild.id);
+    state.playing = false;
+    state.track = null;
+    addLog('MUSIC', `${interaction.user.tag} musiqini dayandırdı.`);
+    await interaction.reply('⏹ Musiqi dayandırıldı.');
   }
 });
 
-// ========================
-// MESAJ DİNLƏYİCİSİ (OYUN CAVABLARI, XP, OTO-CEVAP, OTO AI, SƏSLİ AI)
-// ========================
+// Mesaj əmrləri, XP, Oyun Cavabları, limitsiz Oto Cevap və AI Kanalı
 client.on('messageCreate', async (message) => {
   if (message.author.bot || !message.guild) return;
 
   const config = await getConfigSafe(message.guild.id);
   const contentTrim = message.content.trim();
   const contentLower = contentTrim.toLowerCase();
+  const prefix = config?.prefix || '/';
 
-  // 1. Mesaj yazmağa görə XP (10 saniyə cooldown ilə)
+  // 1. Mesaja görə XP (10 saniyə cooldown ilə)
   const cdKey = `${message.guild.id}:${message.author.id}`;
   const now = Date.now();
   if (!xpCooldown.get(cdKey) || now - xpCooldown.get(cdKey) > 10000) {
@@ -599,7 +583,7 @@ client.on('messageCreate', async (message) => {
     await addUserXP(message.guild, message.member, 10, config);
   }
 
-  // 2. Aktiv Oyun Cavabı Yoxlanışı
+  // 2. Aktiv oyun cavabı yoxlanışı
   const activeGame = activeChannelGames.get(message.channel.id);
   if (activeGame && activeGame.answers.includes(contentLower)) {
     activeChannelGames.delete(message.channel.id);
@@ -607,44 +591,44 @@ client.on('messageCreate', async (message) => {
     await message.reply(
       `🎉 Düzdür <@${message.author.id}>! **+${activeGame.rewardXp} XP** qazandın! (Cari: **Level ${updated?.level || 1}**)`
     );
-    addLog('GAME', `${message.author.tag} oyunda düzgün cavab verdi (+${activeGame.rewardXp} XP).`);
+    if (config.logsEnabled !== false) {
+      addLog('GAME', `${message.author.tag} oyunda düzgün cavab verdi (+${activeGame.rewardXp} XP).`);
+    }
     return;
   }
 
-  // 3. Oto Cevap siyahısı
+  // 3. Oto Cevap siyahısı üzrə yoxlanış
   if (config?.autoReplyEnabled !== false && Array.isArray(config?.autoReplies)) {
     const matched = config.autoReplies.find(
       (item) => item.trigger && item.trigger.trim().toLowerCase() === contentLower
     );
     if (matched) {
       await message.reply(matched.response).catch(() => {});
-      addLog('AUTOREPLY', `${message.guild.name}: "${matched.trigger}" -> cavab verildi.`);
+      if (config.logsEnabled !== false) {
+        addLog('AUTOREPLY', `${message.guild.name}: "${matched.trigger}" -> cavab verildi.`);
+      }
       return;
     }
   }
 
-  // 4. Səsli AI aktivdirsə və həmin kanalda yazılıbsa həm yaz, həm səsli danış
-  const activeVoice = voiceSessions.get(message.guild.id);
-  if (activeVoice && activeVoice.textChannelId === message.channel.id) {
-    const aiReply = await generateAIReply(contentTrim, config?.aiSystemPrompt);
-    await message.reply(aiReply).catch(() => {});
-    await speakInVoice(message.guild.id, aiReply);
-    return;
-  }
-
-  // 5. Paneldə seçilmiş AI Kanalına yazılan hər mesaja AI avtomatik cavab versin
+  // 4. Seçilmiş AI kanalında yazılan hər mesaja AI cavab versin
   if (config?.aiEnabled !== false && config?.aiChannelId && config.aiChannelId === message.channel.id) {
     await message.channel.sendTyping().catch(() => {});
     const aiReply = await generateAIReply(contentTrim, config?.aiSystemPrompt);
     await message.reply(aiReply).catch(() => {});
-    addLog('AI', `AI kanalında ${message.author.tag} mesajına cavab verildi.`);
+    if (config.logsEnabled !== false) {
+      addLog('AI', `AI kanalında ${message.author.tag} mesajına cavab verildi.`);
+    }
     return;
   }
 
-  // 6. Prefix ping
-  const prefix = config?.prefix || '/';
+  // 5. Prefix əmri
   if (contentTrim === `${prefix}ping` || contentTrim === '!ping') {
+    if (config?.disabledCommands?.includes('ping')) return;
     await message.reply(`Pong! Gecikmə: **${client.ws.ping}ms**`);
+    if (!config || config.logsEnabled !== false) {
+      addLog('CMD', `${message.author.tag} ${prefix}ping əmrini işlətdi.`);
+    }
   }
 });
 
@@ -655,9 +639,7 @@ if (TOKEN) {
   });
 }
 
-// ========================
-// EXPRESS DASHBOARD MARŞRUTLARI
-// ========================
+// Express və EJS ayarları
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.use(express.urlencoded({ extended: true }));
@@ -668,7 +650,6 @@ app.use(session({
   saveUninitialized: false
 }));
 
-// Seçilmiş serverin mətn kanallarını gətir
 function getGuildTextChannels(guildId) {
   const g = client.guilds?.cache?.get(guildId);
   if (!g) return [];
@@ -677,6 +658,7 @@ function getGuildTextChannels(guildId) {
     .map((ch) => ({ id: ch.id, name: ch.name }));
 }
 
+// Ana səhifə
 app.get('/', async (req, res) => {
   const tab = req.query.tab || 'overview';
   const selectedGuildId = req.query.guild || (req.session.guilds?.[0]?.id) || null;
@@ -697,6 +679,7 @@ app.get('/', async (req, res) => {
     tab,
     logs: systemLogs,
     hasGeminiKey: Boolean(GEMINI_API_KEY),
+    clientId: CLIENT_ID,
     botTag: client.user ? client.user.tag : 'VexoriaMC-Bot',
     botOnline: Boolean(client.user),
     ping: client.ws.ping >= 0 ? client.ws.ping : 0,
@@ -706,10 +689,11 @@ app.get('/', async (req, res) => {
   });
 });
 
-// Oto Cevap əlavə et
+// Yeni Oto Cevap əlavə et
 app.post('/autoreply/add', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
+
     const guildId = req.body.guildId;
     const trigger = (req.body.trigger || '').trim().slice(0, 100);
     const response = (req.body.response || '').trim().slice(0, 1000);
@@ -718,16 +702,27 @@ app.post('/autoreply/add', async (req, res) => {
       return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId || '')}&err=Bos+sahe+buraxmayin`);
     }
 
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
     const config = await getConfigSafe(guildId);
     const list = [...(config.autoReplies || [])];
-    const idx = list.findIndex((item) => item.trigger.toLowerCase() === trigger.toLowerCase());
-    if (idx >= 0) list[idx] = { trigger, response };
-    else list.push({ trigger, response });
+
+    const existingIndex = list.findIndex(
+      (item) => item.trigger.toLowerCase() === trigger.toLowerCase()
+    );
+
+    if (existingIndex >= 0) {
+      list[existingIndex] = { trigger, response };
+    } else {
+      list.push({ trigger, response });
+    }
 
     await setConfigSafe(guildId, { ...config, autoReplies: list });
-    addLog('AUTOREPLY', `Yeni oto-cevap: "${trigger}"`);
+    addLog('AUTOREPLY', `Yeni oto-cevap əlavə edildi: "${trigger}"`);
     return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
+    console.error('Oto-cevap əlavə xətası:', err.message);
     return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
 });
@@ -736,24 +731,32 @@ app.post('/autoreply/add', async (req, res) => {
 app.post('/autoreply/delete', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
+
     const { guildId, index } = req.body;
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
     const config = await getConfigSafe(guildId);
     const list = [...(config.autoReplies || [])];
     const idx = Number(index);
     if (!Number.isNaN(idx) && idx >= 0 && idx < list.length) {
-      list.splice(idx, 1);
+      const removed = list.splice(idx, 1);
       await setConfigSafe(guildId, { ...config, autoReplies: list });
+      addLog('AUTOREPLY', `Oto-cevap silindi: "${removed[0]?.trigger}"`);
     }
+
     return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
+    console.error('Oto-cevap silmə xətası:', err.message);
     return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
 });
 
-// Xüsusi Slash (/) əmri əlavə et
+// Yeni xüsusi Slash (/) əmri əlavə et
 app.post('/commands/add', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
+
     const guildId = req.body.guildId;
     const rawName = (req.body.name || '').trim().toLowerCase().replace(/^\/+/, '');
     const cleanName = rawName.replace(/[^a-z0-9_-]/g, '').slice(0, 32);
@@ -761,24 +764,32 @@ app.post('/commands/add', async (req, res) => {
     const response = (req.body.response || '').trim().slice(0, 1500);
 
     if (!guildId || !cleanName || !response) {
-      return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+ve+cavab+yazilmalidir`);
+      return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+(ingilis+herfleri)+ve+cavab+yazilmalidir`);
     }
 
-    const reserved = ['ping', 'serverinfo', 'help', 'ai', 'ai-ses', 'ai-cix', 'oyun', 'rank', 'top'];
+    const reserved = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top', 'musiqi', 'pleylist', 'dayandir'];
     if (reserved.includes(cleanName)) {
       return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&err=Bu+ad+sistem+emri+ucun+ayrilib`);
     }
 
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
     const config = await getConfigSafe(guildId);
     const list = [...(config.customCommands || [])];
-    const idx = list.findIndex((c) => c.name === cleanName);
-    if (idx >= 0) list[idx] = { name: cleanName, description, response };
-    else list.push({ name: cleanName, description, response });
+
+    const existingIdx = list.findIndex((c) => c.name === cleanName);
+    if (existingIdx >= 0) {
+      list[existingIdx] = { name: cleanName, description, response };
+    } else {
+      list.push({ name: cleanName, description, response });
+    }
 
     await setConfigSafe(guildId, { ...config, customCommands: list });
-    syncGuildSlashCommands(guildId).catch(() => {});
+    syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
+    console.error('Əmr əlavə xətası:', err.message);
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
 });
@@ -787,44 +798,101 @@ app.post('/commands/add', async (req, res) => {
 app.post('/commands/delete', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
+
     const { guildId, name } = req.body;
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
     const config = await getConfigSafe(guildId);
     const list = (config.customCommands || []).filter((c) => c.name !== name);
+
     await setConfigSafe(guildId, { ...config, customCommands: list });
-    syncGuildSlashCommands(guildId).catch(() => {});
+    syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
+
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
+    console.error('Əmr silmə xətası:', err.message);
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
 });
 
-// AI, Level-Up Kanalı və Ümumi Ayarları yadda saxla
+// Ümumi, AI, Level-Up və sistem əmrlərini yadda saxla
 app.post('/save-settings', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
+
     const guildId = req.body.guildId || req.session.guilds?.[0]?.id;
     const tab = req.body.tab || 'settings';
     if (!guildId) return res.redirect('/?tab=' + tab);
 
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('Bu serveri idarə etmək icazəniz yoxdur.');
+
     const current = await getConfigSafe(guildId);
 
-    const updated = {
-      ...current,
-      prefix: req.body.prefix !== undefined ? (req.body.prefix || '/').trim().slice(0, 5) : current.prefix,
-      welcomeEnabled: req.body.settingsForm === '1' ? req.body.welcomeEnabled === 'on' : current.welcomeEnabled,
-      autoReplyEnabled: req.body.settingsForm === '1' ? req.body.autoReplyEnabled === 'on' : current.autoReplyEnabled,
-      logsEnabled: req.body.settingsForm === '1' ? req.body.logsEnabled === 'on' : current.logsEnabled,
-      aiEnabled: req.body.aiForm === '1' ? req.body.aiEnabled === 'on' : current.aiEnabled,
-      aiChannelId: req.body.aiChannelId !== undefined ? req.body.aiChannelId.trim() : current.aiChannelId,
-      aiSystemPrompt: req.body.aiSystemPrompt !== undefined ? req.body.aiSystemPrompt.trim().slice(0, 600) : current.aiSystemPrompt,
-      levelEnabled: req.body.aiForm === '1' ? req.body.levelEnabled === 'on' : current.levelEnabled,
-      levelChannelId: req.body.levelChannelId !== undefined ? req.body.levelChannelId.trim() : current.levelChannelId
-    };
+    const prefix = req.body.prefix !== undefined
+      ? (req.body.prefix || '/').trim().slice(0, 5)
+      : (current?.prefix || '/');
 
-    await setConfigSafe(guildId, updated);
-    addLog('PANEL', `Server (${guildId}) ayarları yeniləndi (${tab}).`);
+    const welcomeEnabled = req.body.settingsForm === '1'
+      ? req.body.welcomeEnabled === 'on'
+      : Boolean(current?.welcomeEnabled);
+
+    const autoReplyEnabled = req.body.settingsForm === '1'
+      ? req.body.autoReplyEnabled === 'on'
+      : (current?.autoReplyEnabled !== undefined ? current.autoReplyEnabled : true);
+
+    const logsEnabled = req.body.settingsForm === '1'
+      ? req.body.logsEnabled === 'on'
+      : (current?.logsEnabled !== undefined ? current.logsEnabled : true);
+
+    const aiEnabled = req.body.aiForm === '1'
+      ? req.body.aiEnabled === 'on'
+      : (current?.aiEnabled !== undefined ? current.aiEnabled : true);
+
+    const aiChannelId = req.body.aiChannelId !== undefined
+      ? req.body.aiChannelId.trim()
+      : (current?.aiChannelId || '');
+
+    const aiSystemPrompt = req.body.aiSystemPrompt !== undefined
+      ? req.body.aiSystemPrompt.trim().slice(0, 600)
+      : (current?.aiSystemPrompt || '');
+
+    const levelEnabled = req.body.aiForm === '1'
+      ? req.body.levelEnabled === 'on'
+      : (current?.levelEnabled !== undefined ? current.levelEnabled : true);
+
+    const levelChannelId = req.body.levelChannelId !== undefined
+      ? req.body.levelChannelId.trim()
+      : (current?.levelChannelId || '');
+
+    let disabledCommands = current?.disabledCommands || [];
+    if (req.body.commandForm === '1') {
+      const allCmds = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top', 'musiqi', 'pleylist', 'dayandir'];
+      const enabledList = Array.isArray(req.body.enabledCommands)
+        ? req.body.enabledCommands
+        : (req.body.enabledCommands ? [req.body.enabledCommands] : []);
+      disabledCommands = allCmds.filter((c) => !enabledList.includes(c));
+    }
+
+    await setConfigSafe(guildId, {
+      ...current,
+      prefix,
+      welcomeEnabled,
+      autoReplyEnabled,
+      logsEnabled,
+      aiEnabled,
+      aiChannelId,
+      aiSystemPrompt,
+      levelEnabled,
+      levelChannelId,
+      disabledCommands
+    });
+
+    addLog('PANEL', `Server (${guildId}) üçün ayarlar yeniləndi.`);
     return res.redirect(`/?tab=${encodeURIComponent(tab)}&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
+    console.error('Ayar saxlama xətası:', err.message);
     return res.redirect(`/?tab=settings&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
 });
@@ -838,6 +906,7 @@ app.get('/login', (req, res) => {
   res.redirect(url);
 });
 
+// Discord OAuth2 callback
 app.get('/callback', async (req, res) => {
   const { code } = req.query;
   if (!code) return res.redirect('/');
@@ -856,6 +925,7 @@ app.get('/callback', async (req, res) => {
     });
 
     const accessToken = tokenRes.data.access_token;
+
     const [userRes, guildsRes] = await Promise.all([
       axios.get('https://discord.com/api/users/@me', {
         headers: { Authorization: `Bearer ${accessToken}` }
@@ -866,20 +936,24 @@ app.get('/callback', async (req, res) => {
     ]);
 
     const adminGuilds = guildsRes.data.filter((g) => (BigInt(g.permissions) & 0x8n) === 0x8n);
+
     req.session.user = userRes.data;
     req.session.guilds = adminGuilds;
     addLog('AUTH', `${userRes.data.username} panelə daxil oldu.`);
     res.redirect('/');
   } catch (err) {
     console.error('OAuth2 xətası:', err.message);
+    addLog('ERROR', `OAuth2 giriş xətası: ${err.message}`);
     res.status(500).send('Discord girişində xəta baş verdi.');
   }
 });
 
+// Köhnə /manage/:guildId yönləndirməsi
 app.get('/manage/:guildId', (req, res) => {
   res.redirect(`/?tab=ai&guild=${encodeURIComponent(req.params.guildId)}`);
 });
 
+// Çıxış
 app.get('/logout', (req, res) => {
   req.session.destroy(() => res.redirect('/'));
 });
