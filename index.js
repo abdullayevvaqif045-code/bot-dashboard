@@ -22,7 +22,8 @@ const {
   CLIENT_SECRET,
   CALLBACK_URL,
   MONGO_URI,
-  GEMINI_API_KEY
+  GEMINI_API_KEY,
+  OPENAI_API_KEY
 } = process.env;
 
 // Sistem logları (yaddaşda saxlanır)
@@ -152,35 +153,73 @@ async function setConfigSafe(guildId, data) {
 }
 
 // ========================
-// AI MÜHƏRRİKİ
+// AI MÜHƏRRİKİ (GEMINI + OPENAI)
 // ========================
+async function askGemini(cleanPrompt, systemPrompt) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+  const res = await axios.post(
+    url,
+    {
+      contents: [
+        {
+          parts: [
+            {
+              text: `${systemPrompt || 'Sən köməksevər AI asistansan.'}\n\nİstifadəçi: ${cleanPrompt}\nCavab (qısa və aydın):`
+            }
+          ]
+        }
+      ]
+    },
+    { timeout: 10000 }
+  );
+  const reply = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  return reply ? reply.trim().slice(0, 1800) : null;
+}
+
+async function askOpenAI(cleanPrompt, systemPrompt) {
+  const res = await axios.post(
+    'https://api.openai.com/v1/chat/completions',
+    {
+      model: 'gpt-4o-mini',
+      messages: [
+        { role: 'system', content: systemPrompt || 'Sən köməksevər AI asistansan.' },
+        { role: 'user', content: cleanPrompt }
+      ],
+      max_tokens: 500
+    },
+    {
+      headers: {
+        Authorization: `Bearer ${OPENAI_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      timeout: 10000
+    }
+  );
+  const reply = res.data?.choices?.[0]?.message?.content;
+  return reply ? reply.trim().slice(0, 1800) : null;
+}
+
 async function generateAIReply(userPrompt, systemPrompt) {
   const cleanPrompt = (userPrompt || '').trim();
   if (!cleanPrompt) return 'Buyur, nə soruşmaq istəyirsən?';
 
   if (GEMINI_API_KEY) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-      const res = await axios.post(
-        url,
-        {
-          contents: [
-            {
-              parts: [
-                {
-                  text: `${systemPrompt || 'Sən köməksevər AI asistansan.'}\n\nİstifadəçi: ${cleanPrompt}\nCavab (qısa və aydın):`
-                }
-              ]
-            }
-          ]
-        },
-        { timeout: 10000 }
-      );
-      const reply = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (reply) return reply.trim().slice(0, 1800);
+      const gemReply = await askGemini(cleanPrompt, systemPrompt);
+      if (gemReply) return gemReply;
     } catch (err) {
       console.error('Gemini API xətası:', err.message);
-      addLog('ERROR', `AI API xətası: ${err.message}`);
+      addLog('ERROR', `Gemini xətası: ${err.message}`);
+    }
+  }
+
+  if (OPENAI_API_KEY) {
+    try {
+      const oaiReply = await askOpenAI(cleanPrompt, systemPrompt);
+      if (oaiReply) return oaiReply;
+    } catch (err) {
+      console.error('OpenAI API xətası:', err.message);
+      addLog('ERROR', `OpenAI xətası: ${err.message}`);
     }
   }
 
@@ -189,28 +228,7 @@ async function generateAIReply(userPrompt, systemPrompt) {
   if (lower.includes('salam') || lower.includes('necəsən') || lower.includes('necesen')) {
     return 'Salam! Əlayam, VexoriaMC AI aktivdir. Sənə necə kömək edə bilərəm?';
   }
-  return `AI cavabı: "${cleanPrompt}" barədə sualını aldım! Tam AI cavabları üçün Render-də \`GEMINI_API_KEY\` təyin edə bilərsən.`;
-}
-
-// ========================
-// MUSİQİ SİSTEMİ (PAKETSİZ / STABİL)
-// ========================
-const guildMusicState = new Map();
-
-function getMusicState(guildId) {
-  if (!guildMusicState.has(guildId)) {
-    guildMusicState.set(guildId, {
-      playing: false,
-      track: null,
-      startedBy: null,
-      playlist: [
-        'VexoriaMC — Lobby Theme',
-        'Lo-Fi Minecraft Chill Mix',
-        'Epic Boss Battle OST'
-      ]
-    });
-  }
-  return guildMusicState.get(guildId);
+  return `AI cavabı: "${cleanPrompt}" barədə sualını aldım! Tam AI cavabları üçün Render-də \`GEMINI_API_KEY\` və ya \`OPENAI_API_KEY\` əlavə et.`;
 }
 
 // ========================
@@ -327,7 +345,7 @@ const baseSlashCommands = [
     .setDescription('VexoriaMC botunun bütün əmrlərini göstərir'),
   new SlashCommandBuilder()
     .setName('ai')
-    .setDescription('Süni intellektə (AI) sual ver')
+    .setDescription('Gemini / OpenAI süni intellektinə sual ver')
     .addStringOption((opt) =>
       opt.setName('sual').setDescription('AI-ya vermək istədiyin sual').setRequired(true)
     ),
@@ -350,19 +368,7 @@ const baseSlashCommands = [
     .setDescription('Cari XP və Level səviyyəni göstərir'),
   new SlashCommandBuilder()
     .setName('top')
-    .setDescription('Serverin XP liderlər cədvəlini göstərir'),
-  new SlashCommandBuilder()
-    .setName('musiqi')
-    .setDescription('Musiqi çalmağı başladır və ya treki seçir')
-    .addStringOption((opt) =>
-      opt.setName('mahni').setDescription('Mahnı adı və ya linki').setRequired(false)
-    ),
-  new SlashCommandBuilder()
-    .setName('pleylist')
-    .setDescription('Musiqi siyahısını və hazırda çalınan treki göstərir'),
-  new SlashCommandBuilder()
-    .setName('dayandir')
-    .setDescription('Hazırda çalınan musiqini dayandırır')
+    .setDescription('Serverin XP liderlər cədvəlini göstərir')
 ].map((cmd) => cmd.toJSON());
 
 // Global sistem əmrlərini qeydiyyatdan keçir
@@ -372,7 +378,7 @@ async function registerGlobalCommands() {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
     console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
-    addLog('INFO', 'Əsas Slash (/) əmrləri yeniləndi.');
+    addLog('INFO', 'AI, Oyunlar və XP əmrləri yeniləndi.');
   } catch (err) {
     console.error('Global slash xətası:', err.message);
     addLog('ERROR', `Global slash xətası: ${err.message}`);
@@ -473,10 +479,9 @@ client.on('interactionCreate', async (interaction) => {
     const customNames = (config?.customCommands || []).map((c) => `• \`/${c.name}\` — ${c.description}`);
     const lines = [
       '**VexoriaMC Sistem Əmrləri:**',
-      '• `/ai` — AI ilə söhbət et',
+      '• `/ai` — Gemini / OpenAI ilə söhbət et',
       '• `/oyun` — Minecraft sualları və mini oyunlar (+XP)',
       '• `/rank` & `/top` — XP və Level sıralaması',
-      '• `/musiqi`, `/pleylist`, `/dayandir` — Musiqi sistemi',
       '• `/ping` • `/serverinfo` • `/help`'
     ];
     if (customNames.length > 0) {
@@ -523,46 +528,6 @@ client.on('interactionCreate', async (interaction) => {
       .map((u, i) => `**${i + 1}.** ${u.username} — Level **${u.level}** (${u.xp} XP)`)
       .join('\n');
     await interaction.reply(`🏆 **${guild.name} Liderlər Cədvəli:**\n${text}`);
-  } else if (commandName === 'musiqi') {
-    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
-    const state = getMusicState(guild.id);
-    const inputTrack = interaction.options.getString('mahni')?.trim();
-    const chosenTrack = inputTrack || state.playlist[0] || 'VexoriaMC — Lobby Theme';
-
-    if (inputTrack && !state.playlist.includes(inputTrack)) {
-      state.playlist.unshift(inputTrack);
-    }
-
-    state.playing = true;
-    state.track = chosenTrack;
-    state.startedBy = interaction.user.username;
-
-    await addUserXP(guild, interaction.member, 10, config);
-    addLog('MUSIC', `${interaction.user.tag} "${chosenTrack}" musiqisini başlatdı.`);
-
-    const embed = new EmbedBuilder()
-      .setColor(0xec4899)
-      .setTitle('🎵 Musiqi Başladı')
-      .setDescription(`**İndi çalınır:** ${chosenTrack}`)
-      .addFields(
-        { name: 'Başladan', value: interaction.user.username, inline: true },
-        { name: 'Status', value: '▶ Aktiv', inline: true }
-      );
-    await interaction.reply({ embeds: [embed] });
-  } else if (commandName === 'pleylist') {
-    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
-    const state = getMusicState(guild.id);
-    const listText = state.playlist.map((m, i) => `**${i + 1}.** ${m}`).join('\n');
-    await interaction.reply(
-      `🎶 **Musiqi Pleylisti:**\n${listText}\n\n**Hazırkı status:** ${state.playing ? `▶ Çalınır (**${state.track}**)` : '⏹ Dayandırılıb'}`
-    );
-  } else if (commandName === 'dayandir') {
-    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
-    const state = getMusicState(guild.id);
-    state.playing = false;
-    state.track = null;
-    addLog('MUSIC', `${interaction.user.tag} musiqini dayandırdı.`);
-    await interaction.reply('⏹ Musiqi dayandırıldı.');
   }
 });
 
@@ -679,6 +644,7 @@ app.get('/', async (req, res) => {
     tab,
     logs: systemLogs,
     hasGeminiKey: Boolean(GEMINI_API_KEY),
+    hasOpenAiKey: Boolean(OPENAI_API_KEY),
     clientId: CLIENT_ID,
     botTag: client.user ? client.user.tag : 'VexoriaMC-Bot',
     botOnline: Boolean(client.user),
@@ -767,7 +733,7 @@ app.post('/commands/add', async (req, res) => {
       return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+(ingilis+herfleri)+ve+cavab+yazilmalidir`);
     }
 
-    const reserved = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top', 'musiqi', 'pleylist', 'dayandir'];
+    const reserved = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top'];
     if (reserved.includes(cleanName)) {
       return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&err=Bu+ad+sistem+emri+ucun+ayrilib`);
     }
@@ -868,7 +834,7 @@ app.post('/save-settings', async (req, res) => {
 
     let disabledCommands = current?.disabledCommands || [];
     if (req.body.commandForm === '1') {
-      const allCmds = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top', 'musiqi', 'pleylist', 'dayandir'];
+      const allCmds = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top'];
       const enabledList = Array.isArray(req.body.enabledCommands)
         ? req.body.enabledCommands
         : (req.body.enabledCommands ? [req.body.enabledCommands] : []);
