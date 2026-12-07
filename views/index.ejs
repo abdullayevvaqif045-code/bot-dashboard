@@ -137,7 +137,7 @@
       <a class="nav-item <%= tab === 'games' ? 'active' : '' %>" href="/?tab=games<%= qGuild %>">🎮 OwO, Sayma & Söz</a>
       <a class="nav-item <%= tab === 'ai' ? 'active' : '' %>" href="/?tab=ai<%= qGuild %>">🤖 AI & Level-Up</a>
       <a class="nav-item <%= tab === 'autoreply' ? 'active' : '' %>" href="/?tab=autoreply<%= qGuild %>">💬 Oto Cevap</a>
-      <a class="nav-item <%= tab === 'commands' ? 'active' : '' %>" href="/?tab=commands<%= qGuild %>">⚡ Slash Komutlar</a>
+      <a class="nav-item <%= tab === 'commands' ? 'active' : '' %>" href="/?tab=commands<%= qGuild %>">⚡ Moderasiya & `/` Əmr</a>
       <a class="nav-item <%= tab === 'settings' ? 'active' : '' %>" href="/?tab=settings<%= qGuild %>">⚙️ Ayarlar</a>
       <a class="nav-item <%= tab === 'logs' ? 'active' : '' %>" href="/?tab=logs<%= qGuild %>">
         <span>📜 Sistem Logları</span>
@@ -209,12 +209,12 @@
             <div class="stat-card"><div class="stat-label">Ping</div><div class="stat-value"><%= ping %>ms</div></div>
             <div class="stat-card"><div class="stat-label">Serverlər</div><div class="stat-value"><%= guildCount %></div></div>
             <div class="stat-card"><div class="stat-label">Xüsusi Panellər</div><div class="stat-value"><%= (activeConfig?.customPanels || []).length %></div></div>
-            <div class="stat-card"><div class="stat-label">Xüsusi /Əmr</div><div class="stat-value"><%= (activeConfig?.customCommands || []).length %></div></div>
+            <div class="stat-card"><div class="stat-label">Panel Əmrləri</div><div class="stat-value"><%= (activeConfig?.customCommands || []).length %></div></div>
           </div>
           <div class="panel-card">
             <h3>Aktiv Sistemlər & Əmrlər</h3>
             <p style="color: var(--muted); margin-bottom: 0;">
-              Duyuru (<code>/duyuru</code> & Panel) • Xüsusi Panel Yaradıcı • 4 Ayrı Ticket Paneli • Kateqoriyalı Özəl Səs Otaqları & Səs Paneli • Moderasiya (<code>/clear</code>, <code>/kick</code>, <code>/ban</code>, <code>/mute</code>) • Admin-only Xüsusi `/` Əmrlər • OwO • Sayı Sayma • Söz Oyunu • Gemini & OpenAI AI.
+              Duyuru (<code>/duyuru</code> & Panel) • Xüsusi Panel Yaradıcı • 4 Ayrı Ticket Paneli • Kateqoriyalı Özəl Səs Otaqları & Səs Paneli • Paneldən Moderasiya & Xüsusi `/` Əmrlər • OwO • Sayı Sayma • Söz Oyunu • Gemini & OpenAI AI.
             </p>
           </div>
         <% } %>
@@ -476,22 +476,35 @@
 
         <% if (tab === 'commands') { %>
           <div class="panel-card">
-            <h3>⚡ Limitsiz Xüsusi Slash (/) Komutlar (Admin-Only Dəstəyi)</h3>
+            <h3>⚡ Paneldən Moderasiya & Xüsusi `/` Komut Yarat</h3>
             <form method="POST" action="/commands/add">
               <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
-              <label for="cmdName">Əmr adı (məs: duyuru-test, bakim)</label>
+
+              <label for="cmdName">Əmr adı (məs: sil, banla, at, mute, qaydalar)</label>
               <input type="text" id="cmdName" name="name" required />
+
+              <label for="actionType">Əmr Tipi (Moderasiya və ya Cavab)</label>
+              <select id="actionType" name="actionType">
+                <option value="reply">💬 Sadə Cavab / Məlumat Əmri</option>
+                <option value="clear">🧹 Moderasiya: Mesaj Sil (say seçilir)</option>
+                <option value="ban">🔨 Moderasiya: Ban (@uzv + sebeb)</option>
+                <option value="kick">👢 Moderasiya: Kick (@uzv + sebeb)</option>
+                <option value="mute">🔇 Moderasiya: Mute (@uzv + deqiqe + sebeb)</option>
+                <option value="slowmode">🐢 Moderasiya: Slowmode (saniye)</option>
+              </select>
+
               <label for="cmdDesc">Təsvir</label>
-              <input type="text" id="cmdDesc" name="description" />
-              <label for="cmdResp">Əmr cavabı</label>
-              <textarea id="cmdResp" name="response" required></textarea>
+              <input type="text" id="cmdDesc" name="description" placeholder="Əmrin qısa təsviri" />
+
+              <label for="cmdResp">Cavab mətni / Varsayılan səbəb</label>
+              <textarea id="cmdResp" name="response" placeholder="Sadə cavab əmri üçün cavab mətni, moderasiya üçün varsayılan səbəb..."></textarea>
 
               <div class="check-row">
                 <input type="checkbox" id="adminOnly" name="adminOnly" />
                 <label for="adminOnly" style="margin:0;">Bu əmri yalnız yönəticilər (Admin) işlədə bilsin</label>
               </div>
 
-              <div style="margin-top: 14px;"><button class="btn" type="submit">+ Slash Əmr Əlavə Et</button></div>
+              <div style="margin-top: 14px;"><button class="btn" type="submit">+ Əmri Yarat və Sinxronlaşdır</button></div>
             </form>
 
             <div class="item-list">
@@ -499,11 +512,14 @@
                 <div class="list-row">
                   <div>
                     <strong>/<%= cmd.name %></strong>
+                    <span class="pill"><%= cmd.actionType || 'reply' %></span>
                     <% if (cmd.adminOnly) { %>
                       <span class="pill pill-warn">Yalnız Yönəticilər</span>
                     <% } %>
                     — <span style="color: var(--muted);"><%= cmd.description %></span>
-                    <div style="font-size: 13px; margin-top: 4px;"><%= cmd.response %></div>
+                    <% if (cmd.response) { %>
+                      <div style="font-size: 13px; margin-top: 4px;"><%= cmd.response %></div>
+                    <% } %>
                   </div>
                   <form method="POST" action="/commands/delete">
                     <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
