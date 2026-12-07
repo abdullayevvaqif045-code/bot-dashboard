@@ -1761,3 +1761,86 @@ app.listen(PORT, () => {
   console.log(`Dashboard işləyir: http://localhost:${PORT}`);
   addLog('INFO', `Dashboard ${PORT} portunda işə düşdü.`);
 });
+// ========================
+// SONA ƏLAVƏ: PANELƏ "ROL VER" (addrole) ƏMR TİPİ
+// ========================
+(function attachPanelAddRoleSupport() {
+  if (typeof buildCustomCommandJson === 'function') {
+    const originalBuildCustomCommandJson = buildCustomCommandJson;
+    buildCustomCommandJson = function (c) {
+      const json = originalBuildCustomCommandJson(c);
+      if (c && c.actionType === 'addrole') {
+        const hasUzv = Array.isArray(json.options) && json.options.some((o) => o.name === 'uzv');
+        if (!hasUzv) {
+          json.options = [
+            ...(json.options || []),
+            {
+              name: 'uzv',
+              description: 'Rol veriləcək üzv',
+              type: ApplicationCommandOptionType.User,
+              required: true
+            }
+          ];
+        }
+        json.default_member_permissions = PermissionsBitField.Flags.Administrator.toString();
+      }
+      return json;
+    };
+  }
+
+  if (typeof client !== 'undefined' && client) {
+    client.on('interactionCreate', async (interaction) => {
+      if (!interaction.isChatInputCommand()) return;
+      const guild = interaction.guild;
+      if (!guild || typeof getConfigSafe !== 'function') return;
+
+      const config = await getConfigSafe(guild.id);
+      const customCmd = (config?.customCommands || []).find(
+        (c) => c.name === interaction.commandName && c.actionType === 'addrole'
+      );
+      if (!customCmd) return;
+
+      const hasAdmin =
+        interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator) ||
+        interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild);
+
+      if (!hasAdmin) {
+        return interaction.reply({
+          content: '⛔ Bu rol vermə əmrini yalnız yönəticilər (Admin) işlədə bilər!',
+          ephemeral: true
+        });
+      }
+
+      const targetUser = interaction.options.getUser('uzv');
+      const member = await guild.members.fetch(targetUser.id).catch(() => null);
+      if (!member) {
+        return interaction.reply({ content: '⚠️ İstifadəçi serverdə tapılmadı.', ephemeral: true });
+      }
+
+      const roleQuery = (customCmd.response || '').trim();
+      const role =
+        guild.roles.cache.get(roleQuery) ||
+        guild.roles.cache.find((r) => r.name.toLowerCase() === roleQuery.toLowerCase());
+
+      if (!role) {
+        return interaction.reply({
+          content: '⚠️ Rol tapılmadı! Paneldə əmrin cavab/rol sahəsinə veriləcək **Rol ID-sini** və ya dəqiq **Rol Adını** yaz.',
+          ephemeral: true
+        });
+      }
+
+      try {
+        await member.roles.add(role);
+        if (typeof addLog === 'function') {
+          addLog('ROLE', `[/${customCmd.name}] ${targetUser.tag} üzvünə "${role.name}" rolu verildi.`);
+        }
+        return interaction.reply(`🛡️ **${targetUser.tag}** istifadəçisinə **${role.name}** rolu verildi!`);
+      } catch (err) {
+        return interaction.reply({
+          content: '❌ Rol verilə bilmədi. Botun `Manage Roles` icazəsini və rol sıralamasını yoxla.',
+          ephemeral: true
+        });
+      }
+    });
+  }
+})();
