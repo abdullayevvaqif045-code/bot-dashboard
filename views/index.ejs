@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VexoriaMC — Bot Control Center</title>
+  <title>VexoriaMC — AI & Bot Control Center</title>
   <style>
     :root {
       --bg-main: #090b10;
@@ -19,7 +19,6 @@
     }
 
     * { box-sizing: border-box; }
-
     body {
       margin: 0;
       font-family: 'Segoe UI', Arial, sans-serif;
@@ -42,7 +41,6 @@
     }
 
     .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
-
     .brand-badge {
       width: 34px;
       height: 34px;
@@ -56,12 +54,10 @@
       font-weight: 800;
       font-size: 16px;
     }
-
     .brand-title { font-weight: 800; letter-spacing: 0.6px; font-size: 15px; }
     .brand-sub { font-size: 11px; color: var(--muted); }
 
     .nav-list { display: flex; flex-direction: column; gap: 6px; }
-
     .nav-item {
       display: flex;
       align-items: center;
@@ -75,9 +71,7 @@
       border: 1px solid transparent;
       transition: 0.15s ease;
     }
-
     .nav-item:hover { background: var(--bg-card); color: var(--text); }
-
     .nav-item.active {
       background: var(--accent-soft);
       color: #fca5a5;
@@ -108,7 +102,6 @@
       gap: 12px;
       margin-bottom: 22px;
     }
-
     .page-heading { margin: 0; font-size: 26px; font-weight: 800; }
     .page-sub { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 
@@ -137,14 +130,10 @@
       cursor: pointer;
       color: #fff;
       background: var(--accent);
-      transition: 0.15s ease;
     }
-
     .btn:hover { background: var(--accent-hover); }
     .btn-discord { background: var(--discord); }
-    .btn-discord:hover { background: #4752c4; }
     .btn-danger { background: #991b1b; }
-    .btn-danger:hover { background: #7f1d1d; }
     .btn-sm { padding: 7px 12px; font-size: 12px; }
 
     .stats-grid {
@@ -153,14 +142,12 @@
       gap: 14px;
       margin-bottom: 20px;
     }
-
     .stat-card {
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 16px;
     }
-
     .tag-pill {
       display: inline-block;
       font-size: 10px;
@@ -173,7 +160,6 @@
       color: #f87171;
       margin-bottom: 10px;
     }
-
     .tag-green { background: rgba(34, 197, 94, 0.15); color: #4ade80; }
     .stat-title { font-size: 18px; font-weight: 800; margin: 0 0 4px; }
     .stat-desc { font-size: 12px; color: var(--muted); margin: 0; }
@@ -197,7 +183,6 @@
       border-radius: 10px;
       margin-top: 10px;
     }
-
     .item-row.active-guild { border-color: var(--accent); }
 
     label {
@@ -207,7 +192,6 @@
       margin-bottom: 6px;
       color: #e5e7eb;
     }
-
     input[type="text"], textarea, select {
       width: 100%;
       background: var(--bg-panel);
@@ -226,7 +210,6 @@
       margin-bottom: 14px;
       font-size: 14px;
     }
-
     .check-row input { width: auto; margin: 0; }
 
     .alert-saved {
@@ -239,7 +222,6 @@
       font-size: 13px;
       font-weight: 600;
     }
-
     .alert-err {
       background: rgba(239, 68, 68, 0.14);
       border: 1px solid rgba(239, 68, 68, 0.35);
@@ -262,7 +244,6 @@
       margin-bottom: 8px;
       font-size: 13px;
     }
-
     .log-time { color: var(--muted); font-family: monospace; font-size: 12px; }
     .log-type { color: #f87171; font-weight: 700; font-size: 11px; }
 
@@ -286,12 +267,13 @@
         <div class="brand-badge">V</div>
         <div>
           <div class="brand-title">VEXORIAMC</div>
-          <div class="brand-sub">Control Center</div>
+          <div class="brand-sub">AI & Control Center</div>
         </div>
       </div>
 
       <nav class="nav-list">
         <a class="nav-item <%= tab === 'overview' ? 'active' : '' %>" href="/?tab=overview<%= qGuild %>">Genel Bakış</a>
+        <a class="nav-item <%= tab === 'ai' ? 'active' : '' %>" href="/?tab=ai<%= qGuild %>">AI & Oyunlar</a>
         <a class="nav-item <%= tab === 'commands' ? 'active' : '' %>" href="/?tab=commands<%= qGuild %>">Komutlar (/)</a>
         <a class="nav-item <%= tab === 'autoreply' ? 'active' : '' %>" href="/?tab=autoreply<%= qGuild %>">Oto Cevap</a>
         <a class="nav-item <%= tab === 'logs' ? 'active' : '' %>" href="/?tab=logs<%= qGuild %>">Sistem Logları</a>
@@ -300,8 +282,7 @@
 
       <div class="sidebar-footer">
         Bot: <strong><%= botTag %></strong><br />
-        Oto Cevap: <strong><%= (activeConfig?.autoReplies || []).length %> ədəd</strong><br />
-        Xüsusi (/): <strong><%= (activeConfig?.customCommands || []).length %> ədəd</strong>
+        AI Motor: <strong><%= hasGeminiKey ? 'Gemini Aktiv' : 'Hazır Rejim' %></strong>
       </div>
     </aside>
 
@@ -309,7 +290,8 @@
       <div class="topbar">
         <div>
           <h1 class="page-heading">
-            <% if (tab === 'commands') { %>Komutlar (/)
+            <% if (tab === 'ai') { %>AI, Səsli AI & Oyunlar
+            <% } else if (tab === 'commands') { %>Komutlar (/)
             <% } else if (tab === 'autoreply') { %>Oto Cevap
             <% } else if (tab === 'logs') { %>Sistem Logları
             <% } else if (tab === 'settings') { %>Ayarlar
@@ -339,24 +321,24 @@
         <div class="stat-card">
           <span class="tag-pill tag-green">SİSTEM</span>
           <h3 class="stat-title"><%= botOnline ? 'Online' : 'Hazırlanır' %></h3>
-          <p class="stat-desc">7/24 Panel Aktiv • Ping: <%= ping %>ms</p>
+          <p class="stat-desc">7/24 Aktiv • Ping: <%= ping %>ms</p>
         </div>
         <div class="stat-card">
-          <span class="tag-pill">SLASH ƏMRLƏR</span>
-          <h3 class="stat-title"><%= 3 + (activeConfig?.customCommands?.length || 0) %> Əmr</h3>
-          <p class="stat-desc">3 sistem + <%= activeConfig?.customCommands?.length || 0 %> xüsusi /əmr</p>
+          <span class="tag-pill">SƏSLİ & YAZILI AI</span>
+          <h3 class="stat-title">/ai & /ai-ses</h3>
+          <p class="stat-desc">Səs kanalında canlı AI danışığı</p>
         </div>
         <div class="stat-card">
-          <span class="tag-pill">OTO CEVAP</span>
-          <h3 class="stat-title"><%= activeConfig?.autoReplies?.length || 0 %> Cavab</h3>
-          <p class="stat-desc">Avtomatik mesaj cavabları</p>
+          <span class="tag-pill">MC OYUNLAR & XP</span>
+          <h3 class="stat-title">/oyun & /rank</h3>
+          <p class="stat-desc">MC sualları, riyaziyyat və Level-Up</p>
         </div>
       </div>
 
       <% if (!user) { %>
         <div class="panel-card">
           <h3>Discord hesabınla daxil ol</h3>
-          <p class="page-sub">Serverlərini seçmək, xüsusi `/` əmrləri və oto-cevap əlavə etmək üçün Discord ilə giriş et.</p>
+          <p class="page-sub">AI kanalını, Level-Up kanalını, səsli AI və xüsusi `/` əmrlərini idarə etmək üçün daxil ol.</p>
           <br />
           <a class="btn btn-discord" href="/login">Discord ilə Giriş</a>
         </div>
@@ -376,33 +358,82 @@
         <% if (tab === 'overview') { %>
           <div class="panel-card">
             <h3>İdarə edə biləcəyin serverlər</h3>
-            <% if (!guilds.length) { %>
-              <p class="page-sub">Administrator icazəli server tapılmadı.</p>
-            <% } %>
             <% guilds.forEach(g => { %>
               <div class="item-row <%= g.id === selectedGuildId ? 'active-guild' : '' %>">
                 <div>
                   <strong><%= g.name %></strong>
                   <div class="page-sub">ID: <%= g.id %></div>
                 </div>
-                <a class="btn btn-sm" href="/?tab=commands&guild=<%= g.id %>">İdarə et</a>
+                <a class="btn btn-sm" href="/?tab=ai&guild=<%= g.id %>">İdarə et</a>
               </div>
             <% }) %>
+          </div>
+        <% } %>
+
+        <% if (tab === 'ai') { %>
+          <div class="panel-card">
+            <h3>AI Avto-Cavab & Level-Up Kanalı Ayarları</h3>
+            <p class="page-sub">AI kanalı seçdikdə həmin kanala yazılan hər mesaja AI cavab verəcək. Level-Up kanalı seçdikdə isə oyunçular səviyyə atladıqda ora təbrik mesajı gedəcək.</p>
+            <br />
+            <form method="POST" action="/save-settings">
+              <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
+              <input type="hidden" name="tab" value="ai" />
+              <input type="hidden" name="aiForm" value="1" />
+
+              <div class="check-row">
+                <input type="checkbox" id="aiEnabled" name="aiEnabled" <%= activeConfig?.aiEnabled !== false ? 'checked' : '' %> />
+                <label for="aiEnabled" style="margin:0;">AI Avto-Cavab sistemi aktiv olsun</label>
+              </div>
+
+              <label for="aiChannelId">AI Söhbət Kanalı (Hər yazılana AI cavab versin)</label>
+              <select id="aiChannelId" name="aiChannelId">
+                <option value="">-- Kanal seçilməyib (yalnız /ai və /ai-ses işləsin) --</option>
+                <% (channels || []).forEach(ch => { %>
+                  <option value="<%= ch.id %>" <%= activeConfig?.aiChannelId === ch.id ? 'selected' : '' %>>#<%= ch.name %></option>
+                <% }) %>
+              </select>
+
+              <label for="aiSystemPrompt">AI Xarakteri / Təlimatı</label>
+              <textarea id="aiSystemPrompt" name="aiSystemPrompt" rows="2"><%= activeConfig?.aiSystemPrompt || '' %></textarea>
+
+              <div class="check-row">
+                <input type="checkbox" id="levelEnabled" name="levelEnabled" <%= activeConfig?.levelEnabled !== false ? 'checked' : '' %> />
+                <label for="levelEnabled" style="margin:0;">XP və Level-Up sistemi aktiv olsun</label>
+              </div>
+
+              <label for="levelChannelId">Level-Up Bildiriş Kanalı</label>
+              <select id="levelChannelId" name="levelChannelId">
+                <option value="">-- Level-Up kanalı seç --</option>
+                <% (channels || []).forEach(ch => { %>
+                  <option value="<%= ch.id %>" <%= activeConfig?.levelChannelId === ch.id ? 'selected' : '' %>>#<%= ch.name %></option>
+                <% }) %>
+              </select>
+
+              <button class="btn" type="submit">AI & Level Ayarlarını Yadda Saxla</button>
+            </form>
+          </div>
+
+          <div class="panel-card">
+            <h3>Discord-da İşlədə Biləcəyin Yeni Əmrlər</h3>
+            <p class="page-sub">
+              • <code>/ai sual:...</code> — AI-dan cavab al<br />
+              • <code>/ai-ses</code> — Səs kanalına qoşulur və səsli AI danışır (<code>/ai-cix</code> çıxır)<br />
+              • <code>/oyun</code> — Minecraft sualları, riyaziyyat və söz tapmacası (+XP)<br />
+              • <code>/rank</code> & <code>/top</code> — XP və Level sıralaması
+            </p>
           </div>
         <% } %>
 
         <% if (tab === 'commands') { %>
           <div class="panel-card">
             <h3>Yeni Xüsusi `/` Əmri Əlavə Et</h3>
-            <p class="page-sub">Əmr adı yalnız kiçik ingilis hərfləri ilə olmalıdır (məsələn: <code>ip</code>, <code>site</code>, <code>qaydalar</code>).</p>
-            <br />
             <form method="POST" action="/commands/add">
               <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
 
-              <label for="cmdName">Əmr adı (`/` olmadan yaz)</label>
+              <label for="cmdName">Əmr adı (`/` olmadan, kiçik ingilis hərfləri ilə)</label>
               <input type="text" id="cmdName" name="name" placeholder="məsələn: ip" required />
 
-              <label for="cmdDesc">Əmr açıqlaması (Discord menyusunda görünəcək)</label>
+              <label for="cmdDesc">Əmr açıqlaması</label>
               <input type="text" id="cmdDesc" name="description" placeholder="məsələn: Server IP ünvanını göstərir" />
 
               <label for="cmdResp">Botun verəcəyi cavab</label>
@@ -416,7 +447,7 @@
             <h3>Əlavə Edilmiş Xüsusi `/` Əmrlər (<%= (activeConfig?.customCommands || []).length %>)</h3>
             <% const customCmds = activeConfig?.customCommands || []; %>
             <% if (!customCmds.length) { %>
-              <p class="page-sub">Hələ xüsusi `/` əmri əlavə edilməyib. Yuxarıdan istədiyin qədər yarada bilərsən.</p>
+              <p class="page-sub">Hələ xüsusi `/` əmri əlavə edilməyib.</p>
             <% } else { %>
               <% customCmds.forEach(c => { %>
                 <div class="item-row">
@@ -433,31 +464,6 @@
               <% }) %>
             <% } %>
           </div>
-
-          <div class="panel-card">
-            <h3>Hazır Sistem `/` Əmrləri</h3>
-            <form method="POST" action="/save-settings">
-              <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
-              <input type="hidden" name="tab" value="commands" />
-              <input type="hidden" name="commandForm" value="1" />
-
-              <% const disabledList = activeConfig?.disabledCommands || []; %>
-              <% ['ping', 'serverinfo', 'help'].forEach(cmd => { %>
-                <div class="check-row">
-                  <input
-                    type="checkbox"
-                    id="cmd_<%= cmd %>"
-                    name="enabledCommands"
-                    value="<%= cmd %>"
-                    <%= !disabledList.includes(cmd) ? 'checked' : '' %>
-                  />
-                  <label for="cmd_<%= cmd %>" style="margin:0;"><code>/<%= cmd %></code> sistem əmri aktiv olsun</label>
-                </div>
-              <% }) %>
-
-              <button class="btn" type="submit">Sistem Əmrlərini Yadda Saxla</button>
-            </form>
-          </div>
         <% } %>
 
         <% if (tab === 'autoreply') { %>
@@ -466,11 +472,11 @@
             <form method="POST" action="/autoreply/add">
               <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
 
-              <label for="arTrigger">Mesaj / Açar söz (məsələn: sa, necesiz, ip)</label>
+              <label for="arTrigger">Mesaj / Açar söz (məsələn: sa, necesiz)</label>
               <input type="text" id="arTrigger" name="trigger" placeholder="məsələn: sa" required />
 
-              <label for="arResponse">Botun cavabı (məsələn: Aleykum salam)</label>
-              <textarea id="arResponse" name="response" rows="2" placeholder="məsələn: Aleykum salam! Xoş gəlmisən." required></textarea>
+              <label for="arResponse">Botun cavabı</label>
+              <textarea id="arResponse" name="response" rows="2" placeholder="məsələn: Aleykum salam!" required></textarea>
 
               <button class="btn" type="submit">+ Oto Cevap Əlavə Et</button>
             </form>
@@ -479,39 +485,31 @@
           <div class="panel-card">
             <h3>Aktiv Oto Cevap Siyahısı (<%= (activeConfig?.autoReplies || []).length %>)</h3>
             <% const replies = activeConfig?.autoReplies || []; %>
-            <% if (!replies.length) { %>
-              <p class="page-sub">Heç bir oto-cevap əlavə edilməyib.</p>
-            <% } else { %>
-              <% replies.forEach((item, idx) => { %>
-                <div class="item-row">
-                  <div>
-                    <strong>"<%= item.trigger %>"</strong> → <span style="color:#d1d5db;"><%= item.response %></span>
-                  </div>
-                  <form method="POST" action="/autoreply/delete" style="margin:0;">
-                    <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
-                    <input type="hidden" name="index" value="<%= idx %>" />
-                    <button class="btn btn-danger btn-sm" type="submit">Sil</button>
-                  </form>
+            <% replies.forEach((item, idx) => { %>
+              <div class="item-row">
+                <div>
+                  <strong>"<%= item.trigger %>"</strong> → <span style="color:#d1d5db;"><%= item.response %></span>
                 </div>
-              <% }) %>
-            <% } %>
+                <form method="POST" action="/autoreply/delete" style="margin:0;">
+                  <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
+                  <input type="hidden" name="index" value="<%= idx %>" />
+                  <button class="btn btn-danger btn-sm" type="submit">Sil</button>
+                </form>
+              </div>
+            <% }) %>
           </div>
         <% } %>
 
         <% if (tab === 'logs') { %>
           <div class="panel-card">
             <h3>Sistem Logları</h3>
-            <% if (!logs || !logs.length) { %>
-              <p class="page-sub">Hələ ki sistem logu qeydə alınmayıb.</p>
-            <% } else { %>
-              <% logs.forEach(item => { %>
-                <div class="log-item">
-                  <span class="log-time">[<%= item.time %>]</span>
-                  <span class="log-type"><%= item.type %></span>
-                  <span><%= item.message %></span>
-                </div>
-              <% }) %>
-            <% } %>
+            <% (logs || []).forEach(item => { %>
+              <div class="log-item">
+                <span class="log-time">[<%= item.time %>]</span>
+                <span class="log-type"><%= item.type %></span>
+                <span><%= item.message %></span>
+              </div>
+            <% }) %>
           </div>
         <% } %>
 
@@ -521,6 +519,7 @@
             <form method="POST" action="/save-settings">
               <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
               <input type="hidden" name="tab" value="settings" />
+              <input type="hidden" name="settingsForm" value="1" />
 
               <label for="prefix">Prefix</label>
               <input type="text" id="prefix" name="prefix" value="<%= activeConfig?.prefix || '/' %>" maxlength="5" />
