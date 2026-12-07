@@ -318,21 +318,20 @@ async function sendTicketPanelByType(channel, typeKey) {
 }
 
 // ========================
-// ÖZƏL SƏS OTAQLARI & SƏS PANELİ
+// ÖZƏL SƏS OTAQLARI & ƏLAVƏ SƏS PANELİ
 // ========================
-// channelId -> { ownerId, locked, userLimit, controlChannelId }
 const tempVoiceRooms = new Map();
 
-function buildVoiceControlPanel(voiceChannelId, ownerId, locked, userLimit) {
+function buildVoiceControlPanel(voiceChannelId, ownerId, locked, userLimit, channelName = 'Özəl Otaq') {
   const embed = new EmbedBuilder()
     .setColor(0x8b5cf6)
     .setTitle('🎛️ Özəl Səs Otağı İdarəetmə Paneli')
     .setDescription(
-      `Otaq: <#${voiceChannelId}>\n` +
+      `Otaq: <#${voiceChannelId}> (**${channelName}**)\n` +
       `Sahib: <@${ownerId}>\n` +
       `Status: **${locked ? '🔒 Kilidli' : '🔓 Açıq'}** | Limit: **${userLimit > 0 ? userLimit : 'Limitsiz'}**`
     )
-    .setFooter({ text: 'Səsdən atmaq və səsə əlavə etmək üçün /ses-at və /ses-ekle əmrlərindən də istifadə edə bilərsən.' });
+    .setFooter({ text: 'Üzv atmaq/əlavə etmək üçün /ses-at və /ses-ekle əmrlərindən də istifadə edə bilərsən.' });
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -357,7 +356,20 @@ function buildVoiceControlPanel(voiceChannelId, ownerId, locked, userLimit) {
       .setStyle(ButtonStyle.Danger)
   );
 
-  return { embeds: [embed], components: [row1] };
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`vp_rename_${voiceChannelId}`)
+      .setLabel('Adı Yenilə')
+      .setEmoji('✏️')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`vp_delete_${voiceChannelId}`)
+      .setLabel('Otağı Sil')
+      .setEmoji('🗑️')
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  return { embeds: [embed], components: [row1, row2] };
 }
 
 async function resolveTempVoiceCategory(guild, config) {
@@ -380,7 +392,7 @@ async function resolveTempVoiceCategory(guild, config) {
 // ========================
 // OwO BALANS & OYUNLAR
 // ========================
-const owoWallets = new Map(); // userId -> { coins, lastDaily }
+const owoWallets = new Map();
 
 function getWallet(userId) {
   if (!owoWallets.has(userId)) {
@@ -451,12 +463,8 @@ async function handleOwoCommand(user, subArgsText) {
 // ========================
 // SAYI SAYMA & SÖZ OYUNU SİSTEMİ
 // ========================
-// guildId -> { currentNumber, lastUserId }
 const countingState = new Map();
-
-// guildId -> { mode: 'chain' | 'wordle', lastWord, secretWord, attemptsLeft }
 const wordGameState = new Map();
-
 const WORD_POOL = ['vexoria', 'diamond', 'creeper', 'redstone', 'portal', 'obsidian', 'nether', 'dragon', 'emerald', 'elytra'];
 
 function getCounting(guildId) {
@@ -590,6 +598,28 @@ const baseSlashCommands = [
     .setName('help')
     .setDescription('Bütün sistem əmrlərini göstərir'),
   new SlashCommandBuilder()
+    .setName('clear')
+    .setDescription('Kanaldakı son mesajları silir (1-100)')
+    .addIntegerOption((opt) =>
+      opt.setName('say').setDescription('Silinəcək mesaj sayı (1-100)').setRequired(true).setMinValue(1).setMaxValue(100)
+    ),
+  new SlashCommandBuilder()
+    .setName('kick')
+    .setDescription('Seçilmiş istifadəçini serverdən çıxarır')
+    .addUserOption((opt) => opt.setName('uzv').setDescription('Atılacaq üzv').setRequired(true))
+    .addStringOption((opt) => opt.setName('sebeb').setDescription('Səbəb').setRequired(false)),
+  new SlashCommandBuilder()
+    .setName('ban')
+    .setDescription('Seçilmiş istifadəçini serverdən qadağan edir (ban)')
+    .addUserOption((opt) => opt.setName('uzv').setDescription('Banlanacaq üzv').setRequired(true))
+    .addStringOption((opt) => opt.setName('sebeb').setDescription('Səbəb').setRequired(false)),
+  new SlashCommandBuilder()
+    .setName('mute')
+    .setDescription('Seçilmiş istifadəçini müvəqqəti səssizləşdirir (timeout)')
+    .addUserOption((opt) => opt.setName('uzv').setDescription('Mute ediləcək üzv').setRequired(true))
+    .addIntegerOption((opt) => opt.setName('deqiqe').setDescription('Müddət (dəqiqə, 1-1440)').setRequired(true).setMinValue(1).setMaxValue(1440))
+    .addStringOption((opt) => opt.setName('sebeb').setDescription('Səbəb').setRequired(false)),
+  new SlashCommandBuilder()
     .setName('ai')
     .setDescription('Gemini / OpenAI süni intellektinə sual ver')
     .addStringOption((opt) =>
@@ -660,6 +690,9 @@ const baseSlashCommands = [
     .setName('otaq-panel')
     .setDescription('Özəl Otaq Yaratma səs kanalını kateqoriya ilə birlikdə yaradır'),
   new SlashCommandBuilder()
+    .setName('ses-panel')
+    .setDescription('Hazırkı özəl səs otağı üçün əlavə idarəetmə paneli açır'),
+  new SlashCommandBuilder()
     .setName('ses-at')
     .setDescription('Özəl səs otağından seçilmiş istifadəçini çıxarır')
     .addUserOption((opt) => opt.setName('uzv').setDescription('Çıxarılacaq üzv').setRequired(true)),
@@ -675,7 +708,7 @@ async function registerGlobalCommands() {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
     console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
-    addLog('INFO', 'Bütün Slash (/) əmrləri yeniləndi.');
+    addLog('INFO', 'Moderasiya, Səs Paneli, Ticket, OwO və Oyun əmrləri yeniləndi.');
   } catch (err) {
     console.error('Global slash xətası:', err.message);
     addLog('ERROR', `Global slash xətası: ${err.message}`);
@@ -766,14 +799,16 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       tempVoiceRooms.set(createdChannel.id, {
         ownerId: newState.member.id,
         locked: false,
-        userLimit: 0
+        userLimit: 0,
+        renameCounter: 1
       });
 
       await newState.member.voice.setChannel(createdChannel).catch(() => {});
 
-      // Səs panelini otağın mətn chatına və ya trigger-ə bağlı kanala göndər
       try {
-        await createdChannel.send(buildVoiceControlPanel(createdChannel.id, newState.member.id, false, 0));
+        await createdChannel.send(
+          buildVoiceControlPanel(createdChannel.id, newState.member.id, false, 0, createdChannel.name)
+        );
       } catch (_) {}
 
       addLog('VOICE-ROOM', `${newState.member.user.tag} üçün kateqoriyada özəl otaq yaradıldı.`);
@@ -898,21 +933,21 @@ client.on('interactionCreate', async (interaction) => {
         await vch.permissionOverwrites.edit(interaction.guild.roles.everyone.id, {
           Connect: !roomMeta.locked
         });
-        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit));
+        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit, vch.name));
         return;
       }
 
       if (action === 'inc') {
         roomMeta.userLimit = Math.min(99, (roomMeta.userLimit || 0) + 1);
         await vch.setUserLimit(roomMeta.userLimit);
-        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit));
+        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit, vch.name));
         return;
       }
 
       if (action === 'dec') {
         roomMeta.userLimit = Math.max(0, (roomMeta.userLimit || 0) - 1);
         await vch.setUserLimit(roomMeta.userLimit);
-        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit));
+        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit, vch.name));
         return;
       }
 
@@ -923,6 +958,21 @@ client.on('interactionCreate', async (interaction) => {
         }
         await candidate.voice.disconnect().catch(() => {});
         return interaction.reply({ content: `👢 **${candidate.user.username}** səs otağından çıxarıldı.`, ephemeral: true });
+      }
+
+      if (action === 'rename') {
+        roomMeta.renameCounter = (roomMeta.renameCounter || 1) + 1;
+        const nextName = `🎙️ ${interaction.user.username}-Otağı-${roomMeta.renameCounter}`;
+        await vch.setName(nextName).catch(() => {});
+        await interaction.update(buildVoiceControlPanel(vch.id, roomMeta.ownerId, roomMeta.locked, roomMeta.userLimit, nextName));
+        return;
+      }
+
+      if (action === 'delete') {
+        tempVoiceRooms.delete(vch.id);
+        await interaction.reply('🗑️ Özəl otaq silinir...');
+        await vch.delete().catch(() => {});
+        return;
       }
     }
   }
@@ -944,6 +994,62 @@ client.on('interactionCreate', async (interaction) => {
     return interaction.reply({ content: `\`/${commandName}\` əmri söndürülüb.`, ephemeral: true });
   }
 
+  // Moderasiya əmrləri
+  if (commandName === 'clear') {
+    if (!guild || !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageMessages)) {
+      return interaction.reply({ content: 'Bu əmr üçün `Manage Messages` icazəsi lazımdır.', ephemeral: true });
+    }
+    const count = interaction.options.getInteger('say');
+    const deleted = await interaction.channel?.bulkDelete(count, true).catch(() => null);
+    addLog('MOD', `${interaction.user.tag} #${interaction.channel?.name} kanalında ${deleted?.size || 0} mesaj sildi.`);
+    return interaction.reply({ content: `🧹 **${deleted?.size || 0}** mesaj silindi.`, ephemeral: true });
+  }
+
+  if (commandName === 'kick') {
+    if (!guild || !interaction.memberPermissions?.has(PermissionsBitField.Flags.KickMembers)) {
+      return interaction.reply({ content: 'Bu əmr üçün `Kick Members` icazəsi lazımdır.', ephemeral: true });
+    }
+    const target = interaction.options.getUser('uzv');
+    const reason = interaction.options.getString('sebeb') || 'Səbəb göstərilməyib';
+    const member = await guild.members.fetch(target.id).catch(() => null);
+    if (!member) return interaction.reply({ content: 'Üzv tapılmadı.', ephemeral: true });
+    if (!member.kickable) return interaction.reply({ content: 'Bu üzvü kick etmək mümkün deyil.', ephemeral: true });
+    await member.kick(reason);
+    addLog('MOD', `${interaction.user.tag} ${target.tag} istifadəçisini kick etdi (${reason}).`);
+    return interaction.reply(`👢 **${target.tag}** serverdən çıxarıldı. Səbəb: *${reason}*`);
+  }
+
+  if (commandName === 'ban') {
+    if (!guild || !interaction.memberPermissions?.has(PermissionsBitField.Flags.BanMembers)) {
+      return interaction.reply({ content: 'Bu əmr üçün `Ban Members` icazəsi lazımdır.', ephemeral: true });
+    }
+    const target = interaction.options.getUser('uzv');
+    const reason = interaction.options.getString('sebeb') || 'Səbəb göstərilməyib';
+    const member = await guild.members.fetch(target.id).catch(() => null);
+    if (member && !member.bannable) {
+      return interaction.reply({ content: 'Bu üzvü banlamaq mümkün deyil.', ephemeral: true });
+    }
+    await guild.members.ban(target.id, { reason });
+    addLog('MOD', `${interaction.user.tag} ${target.tag} istifadəçisini banladı (${reason}).`);
+    return interaction.reply(`🔨 **${target.tag}** serverdən banlandı. Səbəb: *${reason}*`);
+  }
+
+  if (commandName === 'mute') {
+    if (!guild || !interaction.memberPermissions?.has(PermissionsBitField.Flags.ModerateMembers)) {
+      return interaction.reply({ content: 'Bu əmr üçün `Moderate Members` icazəsi lazımdır.', ephemeral: true });
+    }
+    const target = interaction.options.getUser('uzv');
+    const minutes = interaction.options.getInteger('deqiqe');
+    const reason = interaction.options.getString('sebeb') || 'Səbəb göstərilməyib';
+    const member = await guild.members.fetch(target.id).catch(() => null);
+    if (!member || !member.moderatable) {
+      return interaction.reply({ content: 'Bu üzvə mute tətbiq etmək mümkün deyil.', ephemeral: true });
+    }
+    await member.timeout(minutes * 60 * 1000, reason);
+    addLog('MOD', `${interaction.user.tag} ${target.tag} istifadəçisini ${minutes} dəqiqə mute etdi.`);
+    return interaction.reply(`🔇 **${target.tag}** **${minutes} dəqiqə** müddətinə mute edildi. Səbəb: *${reason}*`);
+  }
+
   if (commandName === 'ping') {
     await interaction.reply(`Pong! Gecikmə: **${client.ws.ping}ms** | Sistem: **Online**`);
   } else if (commandName === 'serverinfo') {
@@ -961,14 +1067,10 @@ client.on('interactionCreate', async (interaction) => {
   } else if (commandName === 'help') {
     await interaction.reply(
       '**VexoriaMC Sistem Əmrləri:**\n' +
-      '• `/ai` — Gemini / OpenAI ilə söhbət\n' +
-      '• `/oyun` — Minecraft sualları və mini oyunlar (+XP)\n' +
-      '• `/owo` — OwO balans, daily, coinflip, slots\n' +
-      '• `/sayisayma` — Sayı sayma oyunu\n' +
-      '• `/sozoyunu` — Söz zənciri və gizli söz tapmacası\n' +
-      '• `/ticket-panel` & `/ticket-bagla` — 4 ayrı ticket paneli\n' +
-      '• `/otaq-panel`, `/ses-at`, `/ses-ekle` — Özəl səs otaqları və səs paneli\n' +
-      '• `/rank` & `/top` — XP və Level sıralaması'
+      '• **Moderasiya:** `/clear`, `/kick`, `/ban`, `/mute`\n' +
+      '• **AI & Oyunlar:** `/ai`, `/oyun`, `/owo`, `/sayisayma`, `/sozoyunu`\n' +
+      '• **Panellər:** `/ticket-panel`, `/ticket-bagla`, `/otaq-panel`, `/ses-panel`, `/ses-at`, `/ses-ekle`\n' +
+      '• **Digər:** `/rank`, `/top`, `/ping`, `/serverinfo`'
     );
   } else if (commandName === 'ai') {
     const prompt = interaction.options.getString('sual');
@@ -1060,6 +1162,15 @@ client.on('interactionCreate', async (interaction) => {
       tempVoiceCategoryId: categoryId
     });
     await interaction.reply(`✅ **${voiceCh.name}** kanalı yaradıldı! Giriş edəndə yeni otaqlar kateqoriyada açılacaq.`);
+  } else if (commandName === 'ses-panel') {
+    const vch = interaction.member?.voice?.channel;
+    const meta = vch ? tempVoiceRooms.get(vch.id) : null;
+    if (!vch || !meta) {
+      return interaction.reply({ content: 'Əvvəlcə özəl səs otağına daxil ol.', ephemeral: true });
+    }
+    await interaction.reply(
+      buildVoiceControlPanel(vch.id, meta.ownerId, meta.locked, meta.userLimit, vch.name)
+    );
   } else if (commandName === 'ses-at') {
     const targetUser = interaction.options.getUser('uzv');
     const vch = interaction.member?.voice?.channel;
@@ -1154,7 +1265,6 @@ client.on('messageCreate', async (message) => {
       return;
     }
 
-    // Son hərflə söz zənciri
     const requiredStart = wg.lastWord.slice(-1).toLowerCase();
     if (contentLower.startsWith(requiredStart)) {
       wg.lastWord = contentLower;
