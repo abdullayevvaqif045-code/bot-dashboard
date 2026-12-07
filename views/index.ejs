@@ -1,1 +1,38 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bot Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+    .card { max-width: 720px; margin: 0 auto; background: #1e293b; padding: 24px; border-radius: 12px; }
+    a.btn { display: inline-block; background: #5865F2; color: #fff; text-decoration: none; padding: 10px 16px; border-radius: 8px; margin-top: 10px; }
+    .guild { display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 12px 16px; border-radius: 8px; margin-top: 10px; }
+    .muted { color: #94a3b8; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Discord Bot Paneli</h1>
+    <p class="muted">Bot statusu: <strong><%= botTag %></strong></p>
 
+    <% if (!user) { %>
+      <p>Serverlərini idarə etmək üçün Discord hesabınla daxil ol.</p>
+      <a class="btn" href="/login">Discord ilə Giriş</a>
+    <% } else { %>
+      <p>Xoş gəldin, <strong><%= user.username %></strong>! <a href="/logout" style="color:#f87171; margin-left:10px;">Çıxış</a></p>
+      <h3>İdarə edə biləcəyin serverlər:</h3>
+      <% if (!guilds.length) { %>
+        <p class="muted">Administrator icazəli server tapılmadı.</p>
+      <% } %>
+      <% guilds.forEach(g => { %>
+        <div class="guild">
+          <span><%= g.name %></span>
+          <a class="btn" style="margin-top:0;" href="/manage/<%= g.id %>">İdarə et</a>
+        </div>
+      <% }) %>
+    <% } %>
+  </div>
+</body>
+</html>
