@@ -3,36 +3,554 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bot Dashboard</title>
+  <title>VexoriaMC — Bot Control Center</title>
   <style>
-    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
-    .card { max-width: 720px; margin: 0 auto; background: #1e293b; padding: 24px; border-radius: 12px; }
-    a.btn { display: inline-block; background: #5865F2; color: #fff; text-decoration: none; padding: 10px 16px; border-radius: 8px; margin-top: 10px; }
-    .guild { display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 12px 16px; border-radius: 8px; margin-top: 10px; }
-    .muted { color: #94a3b8; font-size: 14px; }
+    :root {
+      --bg-main: #090b10;
+      --bg-panel: #11141d;
+      --bg-card: #161a26;
+      --bg-card-hover: #1c2130;
+      --border: #23293a;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #ef4444;
+      --accent-hover: #dc2626;
+      --accent-soft: rgba(239, 68, 68, 0.14);
+      --green: #22c55e;
+      --discord: #5865F2;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: var(--bg-main);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sol Yan Menyu */
+    .sidebar {
+      width: 245px;
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+    }
+
+    .brand-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+    }
+
+    .brand-title {
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      font-size: 15px;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: 10px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      transition: 0.15s ease;
+    }
+
+    .nav-item:hover {
+      background: var(--bg-card);
+      color: var(--text);
+    }
+
+    .nav-item.active {
+      background: var(--accent-soft);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Əsas Sahə */
+    .main-area {
+      flex: 1;
+      padding: 24px;
+      max-width: 1100px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .page-heading {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 800;
+    }
+
+    .page-sub {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 9px;
+      border: none;
+      font-weight: 700;
+      font-size: 13px;
+      text-decoration: none;
+      cursor: pointer;
+      color: #fff;
+      background: var(--accent);
+      transition: 0.15s ease;
+    }
+
+    .btn:hover { background: var(--accent-hover); }
+    .btn-discord { background: var(--discord); }
+    .btn-discord:hover { background: #4752c4; }
+    .btn-sm { padding: 7px 12px; font-size: 12px; }
+
+    /* Status Kartları */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .tag-pill {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(239, 68, 68, 0.15);
+      color: #f87171;
+      margin-bottom: 10px;
+    }
+
+    .tag-green {
+      background: rgba(34, 197, 94, 0.15);
+      color: #4ade80;
+    }
+
+    .stat-title {
+      font-size: 18px;
+      font-weight: 800;
+      margin: 0 0 4px;
+    }
+
+    .stat-desc {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    .panel-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+
+    .guild-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      padding: 12px 14px;
+      border-radius: 10px;
+      margin-top: 10px;
+    }
+
+    .guild-row.active-guild {
+      border-color: var(--accent);
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #e5e7eb;
+    }
+
+    input[type="text"], textarea, select {
+      width: 100%;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 9px;
+      font-size: 14px;
+      margin-bottom: 14px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+
+    .check-row input { width: auto; margin: 0; }
+
+    .alert-saved {
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #86efac;
+      padding: 10px 14px;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .log-item {
+      display: flex;
+      gap: 10px;
+      align-items: baseline;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+
+    .log-time { color: var(--muted); font-family: monospace; font-size: 12px; }
+    .log-type { color: #f87171; font-weight: 700; font-size: 11px; }
+
+    @media (max-width: 780px) {
+      .app-shell { flex-direction: column; }
+      .sidebar {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .nav-list {
+        flex-direction: row;
+        overflow-x: auto;
+        padding-bottom: 4px;
+      }
+      .nav-item { white-space: nowrap; }
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1>Discord Bot Paneli</h1>
-    <p class="muted">Bot statusu: <strong><%= botTag %></strong></p>
-
-    <% if (!user) { %>
-      <p>Serverlərini idarə etmək üçün Discord hesabınla daxil ol.</p>
-      <a class="btn" href="/login">Discord ilə Giriş</a>
-    <% } else { %>
-      <p>Xoş gəldin, <strong><%= user.username %></strong>! <a href="/logout" style="color:#f87171; margin-left:10px;">Çıxış</a></p>
-      <h3>İdarə edə biləcəyin serverlər:</h3>
-      <% if (!guilds.length) { %>
-        <p class="muted">Administrator icazəli server tapılmadı.</p>
-      <% } %>
-      <% guilds.forEach(g => { %>
-        <div class="guild">
-          <span><%= g.name %></span>
-          <a class="btn" style="margin-top:0;" href="/manage/<%= g.id %>">İdarə et</a>
+  <% const qGuild = selectedGuildId ? '&guild=' + encodeURIComponent(selectedGuildId) : ''; %>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">V</div>
+        <div>
+          <div class="brand-title">VEXORIAMC</div>
+          <div class="brand-sub">Control Center</div>
         </div>
-      <% }) %>
-    <% } %>
+      </div>
+
+      <nav class="nav-list">
+        <a class="nav-item <%= tab === 'overview' ? 'active' : '' %>" href="/?tab=overview<%= qGuild %>">Genel Bakış</a>
+        <a class="nav-item <%= tab === 'commands' ? 'active' : '' %>" href="/?tab=commands<%= qGuild %>">Komutlar (/)</a>
+        <a class="nav-item <%= tab === 'autoreply' ? 'active' : '' %>" href="/?tab=autoreply<%= qGuild %>">Oto Cevap</a>
+        <a class="nav-item <%= tab === 'logs' ? 'active' : '' %>" href="/?tab=logs<%= qGuild %>">Sistem Logları</a>
+        <a class="nav-item <%= tab === 'settings' ? 'active' : '' %>" href="/?tab=settings<%= qGuild %>">Ayarlar</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        Bot: <strong><%= botTag %></strong><br />
+        Slash rejimi: <strong>/ aktiv</strong>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <div class="topbar">
+        <div>
+          <h1 class="page-heading">
+            <% if (tab === 'commands') { %>Komutlar (/)
+            <% } else if (tab === 'autoreply') { %>Oto Cevap
+            <% } else if (tab === 'logs') { %>Sistem Logları
+            <% } else if (tab === 'settings') { %>Ayarlar
+            <% } else { %>Xoş Gəldin, Şef!<% } %>
+          </h1>
+          <p class="page-sub">Sistemin tıkır tıkır işləyir • Bot: <strong><%= botTag %></strong></p>
+        </div>
+
+        <% if (!user) { %>
+          <a class="btn btn-discord" href="/login">Discord ilə Giriş</a>
+        <% } else { %>
+          <div class="user-pill">
+            <span><strong><%= user.username %></strong></span>
+            <a href="/logout" style="color:#f87171; text-decoration:none; font-weight:700;">Çıxış</a>
+          </div>
+        <% } %>
+      </div>
+
+      <% if (saved) { %>
+        <div class="alert-saved">Dəyişikliklər uğurla yadda saxlanıldı!</div>
+      <% } %>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="tag-pill tag-green">SİSTEM</span>
+          <h3 class="stat-title"><%= botOnline ? 'Online' : 'Hazırlanır' %></h3>
+          <p class="stat-desc">7/24 Panel Aktiv • Ping: <%= ping %>ms</p>
+        </div>
+        <div class="stat-card">
+          <span class="tag-pill">SLASH ƏMR</span>
+          <h3 class="stat-title">/ Əmrləri</h3>
+          <p class="stat-desc">/ping • /serverinfo • /help</p>
+        </div>
+        <div class="stat-card">
+          <span class="tag-pill">SERVERLƏR</span>
+          <h3 class="stat-title"><%= guildCount %> Server</h3>
+          <p class="stat-desc">Botun qoşulduğu aktiv serverlər</p>
+        </div>
+      </div>
+
+      <% if (!user) { %>
+        <div class="panel-card">
+          <h3>Discord hesabınla daxil ol</h3>
+          <p class="page-sub">Serverlərini seçmək, `/` əmrlərini və ayarları idarə etmək üçün Discord ilə giriş et.</p>
+          <br />
+          <a class="btn btn-discord" href="/login">Discord ilə Giriş</a>
+        </div>
+      <% } else { %>
+
+        <% if (tab === 'overview') { %>
+          <div class="panel-card">
+            <h3>İdarə edə biləcəyin serverlər</h3>
+            <% if (!guilds.length) { %>
+              <p class="page-sub">Administrator icazəli server tapılmadı.</p>
+            <% } %>
+            <% guilds.forEach(g => { %>
+              <div class="guild-row <%= g.id === selectedGuildId ? 'active-guild' : '' %>">
+                <div>
+                  <strong><%= g.name %></strong>
+                  <div class="page-sub">ID: <%= g.id %></div>
+                </div>
+                <a class="btn btn-sm" href="/?tab=settings&guild=<%= g.id %>">İdarə et</a>
+              </div>
+            <% }) %>
+          </div>
+        <% } %>
+
+        <% if (tab === 'commands') { %>
+          <div class="panel-card">
+            <h3>Slash (/) Əmrlərinin İdarəetməsi</h3>
+            <p class="page-sub">Discord-da <code>/ping</code>, <code>/serverinfo</code> və <code>/help</code> əmrləri aktivdir.</p>
+            <br />
+            <form method="POST" action="/save-settings">
+              <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
+              <input type="hidden" name="tab" value="commands" />
+              <input type="hidden" name="commandForm" value="1" />
+
+              <% const disabledList = activeConfig?.disabledCommands || []; %>
+              <% ['ping', 'serverinfo', 'help'].forEach(cmd => { %>
+                <div class="check-row">
+                  <input
+                    type="checkbox"
+                    id="cmd_<%= cmd %>"
+                    name="enabledCommands"
+                    value="<%= cmd %>"
+                    <%= !disabledList.includes(cmd) ? 'checked' : '' %>
+                  />
+                  <label for="cmd_<%= cmd %>" style="margin:0;"><code>/<%= cmd %></code> əmri aktiv olsun</label>
+                </div>
+              <% }) %>
+
+              <button class="btn" type="submit">Əmrləri Yadda Saxla</button>
+            </form>
+          </div>
+        <% } %>
+
+        <% if (tab === 'autoreply') { %>
+          <div class="panel-card">
+            <h3>Oto Cevap Sistemi</h3>
+            <form method="POST" action="/save-settings">
+              <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
+              <input type="hidden" name="tab" value="autoreply" />
+
+              <div class="check-row">
+                <input
+                  type="checkbox"
+                  id="autoReplyEnabled"
+                  name="autoReplyEnabled"
+                  <%= activeConfig?.autoReplyEnabled ? 'checked' : '' %>
+                />
+                <label for="autoReplyEnabled" style="margin:0;">Oto Cevap aktiv olsun</label>
+              </div>
+
+              <label for="autoReplyTrigger">Açar söz (məsələn: salam)</label>
+              <input
+                type="text"
+                id="autoReplyTrigger"
+                name="autoReplyTrigger"
+                value="<%= activeConfig?.autoReplyTrigger || 'salam' %>"
+              />
+
+              <label for="autoReplyResponse">Botun cavabı</label>
+              <textarea
+                id="autoReplyResponse"
+                name="autoReplyResponse"
+                rows="3"
+              ><%= activeConfig?.autoReplyResponse || 'Salam! VexoriaMC botuna xoş gəlmisən.' %></textarea>
+
+              <button class="btn" type="submit">Yadda Saxla</button>
+            </form>
+          </div>
+        <% } %>
+
+        <% if (tab === 'logs') { %>
+          <div class="panel-card">
+            <h3>Sistem Logları</h3>
+            <% if (!logs || !logs.length) { %>
+              <p class="page-sub">Hələ ki sistem logu qeydə alınmayıb.</p>
+            <% } else { %>
+              <% logs.forEach(item => { %>
+                <div class="log-item">
+                  <span class="log-time">[<%= item.time %>]</span>
+                  <span class="log-type"><%= item.type %></span>
+                  <span><%= item.message %></span>
+                </div>
+              <% }) %>
+            <% } %>
+          </div>
+        <% } %>
+
+        <% if (tab === 'settings') { %>
+          <div class="panel-card">
+            <h3>Server Ayarları</h3>
+            <form method="POST" action="/save-settings">
+              <input type="hidden" name="tab" value="settings" />
+
+              <label for="guildSelect">Server seç</label>
+              <select id="guildSelect" name="guildId" onchange="location.href='/?tab=settings&guild=' + this.value">
+                <% guilds.forEach(g => { %>
+                  <option value="<%= g.id %>" <%= g.id === selectedGuildId ? 'selected' : '' %>><%= g.name %></option>
+                <% }) %>
+              </select>
+
+              <label for="prefix">Prefix (Slash əmrlər üçün `/` tövsiyə olunur)</label>
+              <input
+                type="text"
+                id="prefix"
+                name="prefix"
+                value="<%= activeConfig?.prefix || '/' %>"
+                maxlength="5"
+              />
+
+              <div class="check-row">
+                <input
+                  type="checkbox"
+                  id="welcomeEnabled"
+                  name="welcomeEnabled"
+                  <%= activeConfig?.welcomeEnabled ? 'checked' : '' %>
+                />
+                <label for="welcomeEnabled" style="margin:0;">Xoş gəldin mesajı aktiv olsun</label>
+              </div>
+
+              <div class="check-row">
+                <input
+                  type="checkbox"
+                  id="logsEnabled"
+                  name="logsEnabled"
+                  <%= activeConfig?.logsEnabled !== false ? 'checked' : '' %>
+                />
+                <label for="logsEnabled" style="margin:0;">Əmr və sistem logları yazılsın</label>
+              </div>
+
+              <button class="btn" type="submit">Yadda Saxla</button>
+            </form>
+          </div>
+        <% } %>
+
+      <% } %>
+    </main>
   </div>
 </body>
 </html>
