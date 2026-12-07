@@ -1,1 +1,42 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title><%= guild.name %> - Ayarlar</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+    .card { max-width: 600px; margin: 0 auto; background: #1e293b; padding: 24px; border-radius: 12px; }
+    input[type="text"] { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; margin-top: 6px; box-sizing: border-box; }
+    button { background: #22c55e; color: #052e16; font-weight: bold; border: none; padding: 10px 18px; border-radius: 8px; margin-top: 16px; cursor: pointer; }
+    .msg { background: #14532d; color: #bbf7d0; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; }
+    a { color: #93c5fd; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <a href="/">← Bütün serverlər</a>
+    <h2><%= guild.name %> — Ayarlar</h2>
+
+    <% if (saved) { %>
+      <div class="msg">Ayarlar yadda saxlanıldı!</div>
+    <% } %>
+
+    <form method="POST" action="/manage/<%= guild.id %>">
+      <label>Prefix:
+        <input type="text" name="prefix" value="<%= config.prefix %>" maxlength="5" required />
+      </label>
+
+      <div style="margin-top: 14px;">
+        <label>
+          <input type="checkbox" name="welcomeEnabled" <%= config.welcomeEnabled ? 'checked' : '' %> />
+          Xoş gəldin mesajı aktiv olsun
+        </label>
+      </div>
+
+      <button type="submit">Yadda Saxla</button>
+    </form>
+  </div>
+</body>
+</html>
 
