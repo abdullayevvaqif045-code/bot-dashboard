@@ -581,3 +581,14 @@
   </div>
 </body>
 </html>
+<script>
+  (function injectAddRoleOption() {
+    const selectEl = document.getElementById('actionType');
+    if (selectEl && !selectEl.querySelector('option[value="addrole"]')) {
+      const opt = document.createElement('option');
+      opt.value = 'addrole';
+      opt.textContent = '🛡️ Rol Ver: Seçilmiş Rolu Ver (@uzv — Rol ID/Adı alt sahədə)';
+      selectEl.appendChild(opt);
+    }
+  })();
+</script>
