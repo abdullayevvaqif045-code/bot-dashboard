@@ -79,6 +79,64 @@ const guildConfigSchema = new mongoose.Schema({
 
 const GuildConfig = mongoose.model('GuildConfig', guildConfigSchema);
 
+// Təhlükəsiz yaddaş + MongoDB ehtiyat qatı (xəta və ilişmə olmasın deyə)
+const memoryConfigs = new Map();
+
+function defaultCfg(guildId) {
+  return {
+    guildId,
+    prefix: '/',
+    welcomeEnabled: false,
+    autoReplyEnabled: true,
+    autoReplies: [
+      { trigger: 'sa', response: 'Aleykum salam! Xoş gəlmisən.' },
+      { trigger: 'necesiz', response: 'Yaxşıyıq, sən necəsən?' }
+    ],
+    customCommands: [],
+    logsEnabled: true,
+    disabledCommands: []
+  };
+}
+
+function runWithTimeout(promise, ms = 2000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('DB_TIMEOUT')), ms))
+  ]);
+}
+
+async function getConfigSafe(guildId) {
+  if (!guildId) return defaultCfg('');
+  const cached = memoryConfigs.get(guildId);
+  if (mongoose.connection.readyState === 1) {
+    try {
+      const doc = await runWithTimeout(GuildConfig.findOne({ guildId }).lean());
+      if (doc) {
+        const merged = { ...defaultCfg(guildId), ...doc };
+        memoryConfigs.set(guildId, merged);
+        return merged;
+      }
+    } catch (_) {}
+  }
+  return cached || defaultCfg(guildId);
+}
+
+async function setConfigSafe(guildId, data) {
+  const next = { ...defaultCfg(guildId), ...data, guildId };
+  memoryConfigs.set(guildId, next);
+
+  if (mongoose.connection.readyState === 1) {
+    try {
+      await runWithTimeout(
+        GuildConfig.findOneAndUpdate({ guildId }, next, { upsert: true, new: true })
+      );
+    } catch (err) {
+      console.error('MongoDB yazma xətası (yaddaşda saxlandı):', err.message);
+    }
+  }
+  return next;
+}
+
 // Əsas sistem Slash (/) əmrləri
 const baseSlashCommands = [
   new SlashCommandBuilder()
@@ -110,7 +168,7 @@ async function registerGlobalCommands() {
 async function syncGuildSlashCommands(guildId) {
   if (!TOKEN || !CLIENT_ID || !guildId) return;
   try {
-    const config = await GuildConfig.findOne({ guildId }).catch(() => null);
+    const config = await getConfigSafe(guildId);
     const customList = (config?.customCommands || []).map((c) =>
       new SlashCommandBuilder()
         .setName(c.name)
@@ -141,7 +199,7 @@ client.once('ready', async () => {
   addLog('ONLINE', `Bot aktivdir: ${client.user.tag}`);
   await registerGlobalCommands();
 
-  const configs = await GuildConfig.find({}).catch(() => []);
+  const configs = Array.from(memoryConfigs.values());
   for (const cfg of configs) {
     if (cfg.customCommands && cfg.customCommands.length > 0) {
       await syncGuildSlashCommands(cfg.guildId);
@@ -154,7 +212,7 @@ client.on('interactionCreate', async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
 
   const { commandName, guild } = interaction;
-  const config = guild ? await GuildConfig.findOne({ guildId: guild.id }).catch(() => null) : null;
+  const config = guild ? await getConfigSafe(guild.id) : null;
 
   if (config && Array.isArray(config.customCommands)) {
     const customCmd = config.customCommands.find((c) => c.name === commandName);
@@ -215,7 +273,7 @@ client.on('interactionCreate', async (interaction) => {
 client.on('messageCreate', async (message) => {
   if (message.author.bot || !message.guild) return;
 
-  const config = await GuildConfig.findOne({ guildId: message.guild.id }).catch(() => null);
+  const config = await getConfigSafe(message.guild.id);
   const prefix = config?.prefix || '/';
 
   if (config?.autoReplyEnabled !== false && Array.isArray(config?.autoReplies)) {
@@ -266,26 +324,14 @@ app.get('/', async (req, res) => {
 
   let activeConfig = null;
   if (selectedGuildId) {
-    activeConfig = await GuildConfig.findOne({ guildId: selectedGuildId }).catch(() => null);
+    activeConfig = await getConfigSafe(selectedGuildId);
   }
 
   res.render('index', {
     user: req.session.user || null,
     guilds: req.session.guilds || [],
     selectedGuildId,
-    activeConfig: activeConfig || {
-      guildId: selectedGuildId || '',
-      prefix: '/',
-      welcomeEnabled: false,
-      autoReplyEnabled: true,
-      autoReplies: [
-        { trigger: 'sa', response: 'Aleykum salam! Xoş gəlmisən.' },
-        { trigger: 'necesiz', response: 'Yaxşıyıq, sən necəsən?' }
-      ],
-      customCommands: [],
-      logsEnabled: true,
-      disabledCommands: []
-    },
+    activeConfig: activeConfig || defaultCfg(selectedGuildId || ''),
     tab,
     logs: systemLogs,
     clientId: CLIENT_ID,
@@ -314,22 +360,20 @@ app.post('/autoreply/add', async (req, res) => {
     const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
     if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
 
-    let config = await GuildConfig.findOne({ guildId });
-    if (!config) {
-      config = new GuildConfig({ guildId });
-    }
+    const config = await getConfigSafe(guildId);
+    const list = [...(config.autoReplies || [])];
 
-    const existingIndex = config.autoReplies.findIndex(
+    const existingIndex = list.findIndex(
       (item) => item.trigger.toLowerCase() === trigger.toLowerCase()
     );
 
     if (existingIndex >= 0) {
-      config.autoReplies[existingIndex].response = response;
+      list[existingIndex] = { trigger, response };
     } else {
-      config.autoReplies.push({ trigger, response });
+      list.push({ trigger, response });
     }
 
-    await config.save();
+    await setConfigSafe(guildId, { ...config, autoReplies: list });
     addLog('AUTOREPLY', `Yeni oto-cevap əlavə edildi: "${trigger}"`);
     return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
@@ -347,14 +391,13 @@ app.post('/autoreply/delete', async (req, res) => {
     const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
     if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
 
-    const config = await GuildConfig.findOne({ guildId });
-    if (config && Array.isArray(config.autoReplies)) {
-      const idx = Number(index);
-      if (!Number.isNaN(idx) && idx >= 0 && idx < config.autoReplies.length) {
-        const removed = config.autoReplies.splice(idx, 1);
-        await config.save();
-        addLog('AUTOREPLY', `Oto-cevap silindi: "${removed[0]?.trigger}"`);
-      }
+    const config = await getConfigSafe(guildId);
+    const list = [...(config.autoReplies || [])];
+    const idx = Number(index);
+    if (!Number.isNaN(idx) && idx >= 0 && idx < list.length) {
+      const removed = list.splice(idx, 1);
+      await setConfigSafe(guildId, { ...config, autoReplies: list });
+      addLog('AUTOREPLY', `Oto-cevap silindi: "${removed[0]?.trigger}"`);
     }
 
     return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
@@ -386,19 +429,17 @@ app.post('/commands/add', async (req, res) => {
     const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
     if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
 
-    let config = await GuildConfig.findOne({ guildId });
-    if (!config) {
-      config = new GuildConfig({ guildId });
-    }
+    const config = await getConfigSafe(guildId);
+    const list = [...(config.customCommands || [])];
 
-    const existingIdx = config.customCommands.findIndex((c) => c.name === cleanName);
+    const existingIdx = list.findIndex((c) => c.name === cleanName);
     if (existingIdx >= 0) {
-      config.customCommands[existingIdx] = { name: cleanName, description, response };
+      list[existingIdx] = { name: cleanName, description, response };
     } else {
-      config.customCommands.push({ name: cleanName, description, response });
+      list.push({ name: cleanName, description, response });
     }
 
-    await config.save();
+    await setConfigSafe(guildId, { ...config, customCommands: list });
     syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
@@ -416,12 +457,11 @@ app.post('/commands/delete', async (req, res) => {
     const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
     if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
 
-    const config = await GuildConfig.findOne({ guildId });
-    if (config && Array.isArray(config.customCommands)) {
-      config.customCommands = config.customCommands.filter((c) => c.name !== name);
-      await config.save();
-      syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
-    }
+    const config = await getConfigSafe(guildId);
+    const list = (config.customCommands || []).filter((c) => c.name !== name);
+
+    await setConfigSafe(guildId, { ...config, customCommands: list });
+    syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
 
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
   } catch (err) {
@@ -442,7 +482,7 @@ app.post('/save-settings', async (req, res) => {
     const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
     if (!hasPermission) return res.status(403).send('Bu serveri idarə etmək icazəniz yoxdur.');
 
-    const current = await GuildConfig.findOne({ guildId }).catch(() => null);
+    const current = await getConfigSafe(guildId);
 
     const prefix = req.body.prefix !== undefined
       ? (req.body.prefix || '/').trim().slice(0, 5)
@@ -469,18 +509,14 @@ app.post('/save-settings', async (req, res) => {
       disabledCommands = allCmds.filter((c) => !enabledList.includes(c));
     }
 
-    await GuildConfig.findOneAndUpdate(
-      { guildId },
-      {
-        guildId,
-        prefix,
-        welcomeEnabled,
-        autoReplyEnabled,
-        logsEnabled,
-        disabledCommands
-      },
-      { upsert: true, new: true }
-    );
+    await setConfigSafe(guildId, {
+      ...current,
+      prefix,
+      welcomeEnabled,
+      autoReplyEnabled,
+      logsEnabled,
+      disabledCommands
+    });
 
     addLog('PANEL', `Server (${guildId}) üçün ayarlar yeniləndi.`);
     return res.redirect(`/?tab=${encodeURIComponent(tab)}&guild=${encodeURIComponent(guildId)}&saved=1`);
