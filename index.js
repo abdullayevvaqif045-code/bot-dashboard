@@ -36,7 +36,7 @@ const systemLogs = [];
 function addLog(type, message) {
   const time = new Date().toLocaleTimeString('az-AZ', { hour12: false });
   systemLogs.unshift({ id: Date.now() + Math.random(), time, type, message });
-  if (systemLogs.length > 100) systemLogs.pop();
+  if (systemLogs.length > 120) systemLogs.pop();
 }
 
 // MongoDB bağlantısı
@@ -75,7 +75,21 @@ const guildConfigSchema = new mongoose.Schema({
       {
         name: { type: String, required: true },
         description: { type: String, default: 'Xüsusi əmr' },
-        response: { type: String, required: true }
+        response: { type: String, required: true },
+        adminOnly: { type: Boolean, default: false }
+      }
+    ],
+    default: []
+  },
+  customPanels: {
+    type: [
+      {
+        id: { type: String, required: true },
+        title: { type: String, required: true },
+        description: { type: String, required: true },
+        color: { type: String, default: '#ef4444' },
+        buttonLabel: { type: String, default: 'Məlumat Al' },
+        buttonReply: { type: String, default: 'Panel düyməsinə basıldı!' }
       }
     ],
     default: []
@@ -115,6 +129,7 @@ function defaultCfg(guildId) {
       { trigger: 'necesiz', response: 'Yaxşıyıq, sən necəsən?' }
     ],
     customCommands: [],
+    customPanels: [],
     aiEnabled: true,
     aiChannelId: '',
     aiSystemPrompt: 'Sən VexoriaMC Discord serverinin səmimi, qısa və köməksevər Azərbaycan dilli AI köməkçisisən.',
@@ -170,6 +185,19 @@ async function setConfigSafe(guildId, data) {
     }
   }
   return next;
+}
+
+function parseHexColor(hex) {
+  const clean = (hex || '#ef4444').replace('#', '').trim();
+  const num = parseInt(clean, 16);
+  return Number.isNaN(num) ? 0xef4444 : num;
+}
+
+function isAdminMember(interaction) {
+  return Boolean(
+    interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator) ||
+    interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild)
+  );
 }
 
 // ========================
@@ -245,7 +273,7 @@ async function generateAIReply(userPrompt, systemPrompt) {
 }
 
 // ========================
-// 4 AYRI TİCKET PANELİ SİSTEMİ
+// 4 AYRI TİCKET PANELİ + XÜSUSİ PANEL
 // ========================
 const TICKET_TYPES = {
   destek: {
@@ -314,6 +342,25 @@ async function sendTicketPanelByType(channel, typeKey) {
     return true;
   }
   await channel.send(buildSingleTicketPanel(typeKey));
+  return true;
+}
+
+async function sendCustomPanelToChannel(channel, panelObj) {
+  if (!channel || !channel.isTextBased()) return false;
+  const embed = new EmbedBuilder()
+    .setColor(parseHexColor(panelObj.color))
+    .setTitle(panelObj.title)
+    .setDescription(panelObj.description)
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`cpanel_${panelObj.id}`)
+      .setLabel((panelObj.buttonLabel || 'Düymə').slice(0, 80))
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  await channel.send({ embeds: [embed], components: [row] });
   return true;
 }
 
@@ -598,6 +645,11 @@ const baseSlashCommands = [
     .setName('help')
     .setDescription('Bütün sistem əmrlərini göstərir'),
   new SlashCommandBuilder()
+    .setName('duyuru')
+    .setDescription('Bu kanala Duyuru / Elan göndərir (Yalnız Yönəticilər)')
+    .addStringOption((opt) => opt.setName('basliq').setDescription('Duyuru başlığı').setRequired(true))
+    .addStringOption((opt) => opt.setName('metn').setDescription('Duyuru mətni').setRequired(true)),
+  new SlashCommandBuilder()
     .setName('clear')
     .setDescription('Kanaldakı son mesajları silir (1-100)')
     .addIntegerOption((opt) =>
@@ -708,7 +760,7 @@ async function registerGlobalCommands() {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
     console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
-    addLog('INFO', 'Moderasiya, Səs Paneli, Ticket, OwO və Oyun əmrləri yeniləndi.');
+    addLog('INFO', 'Duyuru, Xüsusi Panel, Admin Əmrlər və digər funksiyalar yeniləndi.');
   } catch (err) {
     console.error('Global slash xətası:', err.message);
     addLog('ERROR', `Global slash xətası: ${err.message}`);
@@ -719,12 +771,15 @@ async function syncGuildSlashCommands(guildId) {
   if (!TOKEN || !CLIENT_ID || !guildId) return;
   try {
     const config = await getConfigSafe(guildId);
-    const customList = (config?.customCommands || []).map((c) =>
-      new SlashCommandBuilder()
+    const customList = (config?.customCommands || []).map((c) => {
+      const builder = new SlashCommandBuilder()
         .setName(c.name)
-        .setDescription((c.description || 'Xüsusi əmr').slice(0, 100))
-        .toJSON()
-    );
+        .setDescription((c.description || 'Xüsusi əmr').slice(0, 100));
+      if (c.adminOnly) {
+        builder.setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator);
+      }
+      return builder.toJSON();
+    });
 
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guildId), { body: customList });
@@ -831,6 +886,17 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
 client.on('interactionCreate', async (interaction) => {
   if (interaction.isButton()) {
     const id = interaction.customId;
+
+    // Xüsusi Panel Düyməsi
+    if (id.startsWith('cpanel_')) {
+      const panelId = id.replace('cpanel_', '');
+      const cfg = interaction.guild ? await getConfigSafe(interaction.guild.id) : null;
+      const foundPanel = (cfg?.customPanels || []).find((p) => p.id === panelId);
+      return interaction.reply({
+        content: foundPanel?.buttonReply || 'Panel düyməsinə basıldı!',
+        ephemeral: true
+      });
+    }
 
     // 4 Ayrı Ticket Düyməsi
     if (id.startsWith('open_ticket_')) {
@@ -982,9 +1048,16 @@ client.on('interactionCreate', async (interaction) => {
   const { commandName, guild } = interaction;
   const config = guild ? await getConfigSafe(guild.id) : null;
 
+  // Xüsusi slash əmrləri (adminOnly yoxlaması ilə)
   if (config && Array.isArray(config.customCommands)) {
     const customCmd = config.customCommands.find((c) => c.name === commandName);
     if (customCmd) {
+      if (customCmd.adminOnly && !isAdminMember(interaction)) {
+        return interaction.reply({
+          content: '⛔ Bu əmri yalnız yönəticilər (Admin) işlədə bilər!',
+          ephemeral: true
+        });
+      }
       await interaction.reply(customCmd.response);
       return;
     }
@@ -994,7 +1067,23 @@ client.on('interactionCreate', async (interaction) => {
     return interaction.reply({ content: `\`/${commandName}\` əmri söndürülüb.`, ephemeral: true });
   }
 
-  // Moderasiya əmrləri
+  if (commandName === 'duyuru') {
+    if (!isAdminMember(interaction)) {
+      return interaction.reply({ content: '⛔ Duyuru göndərmək üçün yönətici icazəsi lazımdır.', ephemeral: true });
+    }
+    const basliq = interaction.options.getString('basliq');
+    const metn = interaction.options.getString('metn');
+    const embed = new EmbedBuilder()
+      .setColor(0xef4444)
+      .setTitle(`📢 ${basliq}`)
+      .setDescription(metn)
+      .setFooter({ text: `Göndərən: ${interaction.user.username}` })
+      .setTimestamp();
+    await interaction.channel?.send({ embeds: [embed] });
+    addLog('DUYURU', `${interaction.user.tag} duyuru göndərdi: "${basliq}"`);
+    return interaction.reply({ content: '✅ Duyuru göndərildi!', ephemeral: true });
+  }
+
   if (commandName === 'clear') {
     if (!guild || !interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageMessages)) {
       return interaction.reply({ content: 'Bu əmr üçün `Manage Messages` icazəsi lazımdır.', ephemeral: true });
@@ -1067,7 +1156,7 @@ client.on('interactionCreate', async (interaction) => {
   } else if (commandName === 'help') {
     await interaction.reply(
       '**VexoriaMC Sistem Əmrləri:**\n' +
-      '• **Moderasiya:** `/clear`, `/kick`, `/ban`, `/mute`\n' +
+      '• **Duyuru & Moderasiya:** `/duyuru`, `/clear`, `/kick`, `/ban`, `/mute`\n' +
       '• **AI & Oyunlar:** `/ai`, `/oyun`, `/owo`, `/sayisayma`, `/sozoyunu`\n' +
       '• **Panellər:** `/ticket-panel`, `/ticket-bagla`, `/otaq-panel`, `/ses-panel`, `/ses-at`, `/ses-ekle`\n' +
       '• **Digər:** `/rank`, `/top`, `/ping`, `/serverinfo`'
@@ -1205,7 +1294,6 @@ client.on('messageCreate', async (message) => {
   const contentTrim = message.content.trim();
   const contentLower = contentTrim.toLowerCase();
 
-  // 1. XP cooldown
   const cdKey = `${message.guild.id}:${message.author.id}`;
   const now = Date.now();
   if (!xpCooldown.get(cdKey) || now - xpCooldown.get(cdKey) > 10000) {
@@ -1213,7 +1301,6 @@ client.on('messageCreate', async (message) => {
     await addUserXP(message.guild, message.member, 10, config);
   }
 
-  // 2. Aktiv /oyun cavabı
   const activeGame = activeChannelGames.get(message.channel.id);
   if (activeGame && activeGame.answers.includes(contentLower)) {
     activeChannelGames.delete(message.channel.id);
@@ -1222,7 +1309,6 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // 3. Sayı Sayma Oyunu
   if (config.countingChannelId && config.countingChannelId === message.channel.id && /^-?\d+$/.test(contentTrim)) {
     const st = getCounting(message.guild.id);
     const num = Number(contentTrim);
@@ -1241,7 +1327,6 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // 4. Söz Oyunu
   if (config.wordGameChannelId && config.wordGameChannelId === message.channel.id && /^[a-zA-ZəğüşıöçƏĞÜŞİÖÇ]{2,25}$/.test(contentTrim)) {
     const wg = getWordGame(message.guild.id);
     if (wg.mode === 'wordle' && wg.secretWord) {
@@ -1277,7 +1362,6 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // 5. Oto Cevap
   if (config?.autoReplyEnabled !== false && Array.isArray(config?.autoReplies)) {
     const matched = config.autoReplies.find(
       (item) => item.trigger && item.trigger.trim().toLowerCase() === contentLower
@@ -1288,7 +1372,6 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  // 6. AI Kanalı
   if (config?.aiEnabled !== false && config?.aiChannelId && config.aiChannelId === message.channel.id) {
     await message.channel.sendTyping().catch(() => {});
     const aiReply = await generateAIReply(contentTrim, config?.aiSystemPrompt);
@@ -1365,6 +1448,69 @@ app.get('/', async (req, res) => {
   });
 });
 
+// Duyuru Göndər
+app.post('/announcement/send', async (req, res) => {
+  try {
+    if (!req.session.user) return res.redirect('/login');
+    const guildId = req.body.guildId;
+    const channelId = req.body.channelId;
+    const title = (req.body.title || '').trim().slice(0, 200);
+    const description = (req.body.description || '').trim().slice(0, 3000);
+    const color = req.body.color || '#ef4444';
+
+    const guild = client.guilds?.cache?.get(guildId);
+    const channel = guild?.channels?.cache?.get(channelId);
+    if (!channel || !title || !description) {
+      return res.redirect(`/?tab=announcement&guild=${encodeURIComponent(guildId || '')}&err=Kanal,+basliq+ve+metn+lazimdir`);
+    }
+
+    const embed = new EmbedBuilder()
+      .setColor(parseHexColor(color))
+      .setTitle(`📢 ${title}`)
+      .setDescription(description)
+      .setTimestamp();
+
+    await channel.send({ embeds: [embed] });
+    addLog('DUYURU', `#${channel.name} kanalına duyuru göndərildi: "${title}"`);
+    return res.redirect(`/?tab=announcement&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    return res.redirect(`/?tab=announcement&guild=${encodeURIComponent(req.body.guildId || '')}&err=Gonderile+bilmedi`);
+  }
+});
+
+// İstənilən Xüsusi Panel Yarat və Göndər
+app.post('/custom-panel/create', async (req, res) => {
+  try {
+    if (!req.session.user) return res.redirect('/login');
+    const guildId = req.body.guildId;
+    const channelId = req.body.channelId;
+    const title = (req.body.title || '').trim().slice(0, 200);
+    const description = (req.body.description || '').trim().slice(0, 2500);
+    const color = req.body.color || '#ef4444';
+    const buttonLabel = (req.body.buttonLabel || 'Düymə').trim().slice(0, 80);
+    const buttonReply = (req.body.buttonReply || 'Panel düyməsinə basıldı!').trim().slice(0, 1000);
+
+    const guild = client.guilds?.cache?.get(guildId);
+    const channel = guild?.channels?.cache?.get(channelId);
+    if (!channel || !title || !description) {
+      return res.redirect(`/?tab=custompanel&guild=${encodeURIComponent(guildId || '')}&err=Kanal,+basliq+ve+metn+lazimdir`);
+    }
+
+    const panelId = Date.now().toString(36);
+    const panelObj = { id: panelId, title, description, color, buttonLabel, buttonReply };
+
+    const config = await getConfigSafe(guildId);
+    const list = [...(config.customPanels || []), panelObj];
+    await setConfigSafe(guildId, { ...config, customPanels: list });
+
+    await sendCustomPanelToChannel(channel, panelObj);
+    addLog('PANEL', `#${channel.name} kanalına xüsusi panel göndərildi: "${title}"`);
+    return res.redirect(`/?tab=custompanel&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    return res.redirect(`/?tab=custompanel&guild=${encodeURIComponent(req.body.guildId || '')}&err=Panel+yaradila+bilmedi`);
+  }
+});
+
 // 4 Ayrı Ticket Panelindən Seçiləni Göndər
 app.post('/ticket/send-panel', async (req, res) => {
   try {
@@ -1426,7 +1572,7 @@ app.post('/autoreply/delete', async (req, res) => {
   }
 });
 
-// Xüsusi Slash Əmr Əlavə / Sil
+// Xüsusi Slash Əmr Əlavə / Sil (adminOnly dəstəyi ilə)
 app.post('/commands/add', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
@@ -1434,14 +1580,16 @@ app.post('/commands/add', async (req, res) => {
     const cleanName = (req.body.name || '').trim().toLowerCase().replace(/^\/+/, '').replace(/[^a-z0-9_-]/g, '').slice(0, 32);
     const description = (req.body.description || 'Xüsusi əmr').trim().slice(0, 100);
     const response = (req.body.response || '').trim().slice(0, 1500);
+    const adminOnly = req.body.adminOnly === 'on';
+
     if (!guildId || !cleanName || !response) {
       return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Bos+sahe`);
     }
     const config = await getConfigSafe(guildId);
     const list = [...(config.customCommands || [])];
     const idx = list.findIndex((c) => c.name === cleanName);
-    if (idx >= 0) list[idx] = { name: cleanName, description, response };
-    else list.push({ name: cleanName, description, response });
+    if (idx >= 0) list[idx] = { name: cleanName, description, response, adminOnly };
+    else list.push({ name: cleanName, description, response, adminOnly });
     await setConfigSafe(guildId, { ...config, customCommands: list });
     syncGuildSlashCommands(guildId).catch(() => {});
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
