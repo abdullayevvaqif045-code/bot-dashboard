@@ -12,6 +12,10 @@
     "ejs": "^3.1.10",
     "mongoose": "^8.8.4",
     "axios": "^1.7.7"
+    "@discordjs/voice": "^0.17.0",
+    "libsodium-wrappers": "^0.7.14",
+    "ffmpeg-static": "^5.2.0"
+    
   }
 }
 
