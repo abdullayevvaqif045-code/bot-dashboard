@@ -156,7 +156,6 @@ client.on('interactionCreate', async (interaction) => {
   const { commandName, guild } = interaction;
   const config = guild ? await GuildConfig.findOne({ guildId: guild.id }).catch(() => null) : null;
 
-  // Əvvəlcə xüsusi əlavə edilmiş /əmrləri yoxla
   if (config && Array.isArray(config.customCommands)) {
     const customCmd = config.customCommands.find((c) => c.name === commandName);
     if (customCmd) {
@@ -168,7 +167,6 @@ client.on('interactionCreate', async (interaction) => {
     }
   }
 
-  // Sistem əmri deaktiv edilibsə
   if (config?.disabledCommands?.includes(commandName)) {
     return interaction.reply({
       content: `\`/${commandName}\` əmri paneldən söndürülüb.`,
@@ -220,7 +218,6 @@ client.on('messageCreate', async (message) => {
   const config = await GuildConfig.findOne({ guildId: message.guild.id }).catch(() => null);
   const prefix = config?.prefix || '/';
 
-  // Oto Cevap siyahısı üzrə yoxlanış
   if (config?.autoReplyEnabled !== false && Array.isArray(config?.autoReplies)) {
     const contentLower = message.content.trim().toLowerCase();
     const matched = config.autoReplies.find(
@@ -235,7 +232,6 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  // Prefix əmri
   if (message.content === `${prefix}ping` || message.content === '!ping') {
     if (config?.disabledCommands?.includes('ping')) return;
     await message.reply(`Pong! Gecikmə: **${client.ws.ping}ms**`);
@@ -304,170 +300,194 @@ app.get('/', async (req, res) => {
 
 // Yeni Oto Cevap əlavə et
 app.post('/autoreply/add', async (req, res) => {
-  if (!req.session.user) return res.redirect('/login');
+  try {
+    if (!req.session.user) return res.redirect('/login');
 
-  const guildId = req.body.guildId;
-  const trigger = (req.body.trigger || '').trim().slice(0, 100);
-  const response = (req.body.response || '').trim().slice(0, 1000);
+    const guildId = req.body.guildId;
+    const trigger = (req.body.trigger || '').trim().slice(0, 100);
+    const response = (req.body.response || '').trim().slice(0, 1000);
 
-  if (!guildId || !trigger || !response) {
-    return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId || '')}&err=Bos+sahe+buraxmayin`);
+    if (!guildId || !trigger || !response) {
+      return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId || '')}&err=Bos+sahe+buraxmayin`);
+    }
+
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
+    let config = await GuildConfig.findOne({ guildId });
+    if (!config) {
+      config = new GuildConfig({ guildId });
+    }
+
+    const existingIndex = config.autoReplies.findIndex(
+      (item) => item.trigger.toLowerCase() === trigger.toLowerCase()
+    );
+
+    if (existingIndex >= 0) {
+      config.autoReplies[existingIndex].response = response;
+    } else {
+      config.autoReplies.push({ trigger, response });
+    }
+
+    await config.save();
+    addLog('AUTOREPLY', `Yeni oto-cevap əlavə edildi: "${trigger}"`);
+    return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    console.error('Oto-cevap əlavə xətası:', err.message);
+    return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
-
-  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
-  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
-
-  let config = await GuildConfig.findOne({ guildId });
-  if (!config) {
-    config = new GuildConfig({ guildId });
-  }
-
-  const existingIndex = config.autoReplies.findIndex(
-    (item) => item.trigger.toLowerCase() === trigger.toLowerCase()
-  );
-
-  if (existingIndex >= 0) {
-    config.autoReplies[existingIndex].response = response;
-  } else {
-    config.autoReplies.push({ trigger, response });
-  }
-
-  await config.save();
-  addLog('AUTOREPLY', `Yeni oto-cevap əlavə edildi: "${trigger}"`);
-  res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
 });
 
 // Oto Cevap sil
 app.post('/autoreply/delete', async (req, res) => {
-  if (!req.session.user) return res.redirect('/login');
+  try {
+    if (!req.session.user) return res.redirect('/login');
 
-  const { guildId, index } = req.body;
-  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
-  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+    const { guildId, index } = req.body;
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
 
-  const config = await GuildConfig.findOne({ guildId });
-  if (config && Array.isArray(config.autoReplies)) {
-    const idx = Number(index);
-    if (!Number.isNaN(idx) && idx >= 0 && idx < config.autoReplies.length) {
-      const removed = config.autoReplies.splice(idx, 1);
-      await config.save();
-      addLog('AUTOREPLY', `Oto-cevap silindi: "${removed[0]?.trigger}"`);
+    const config = await GuildConfig.findOne({ guildId });
+    if (config && Array.isArray(config.autoReplies)) {
+      const idx = Number(index);
+      if (!Number.isNaN(idx) && idx >= 0 && idx < config.autoReplies.length) {
+        const removed = config.autoReplies.splice(idx, 1);
+        await config.save();
+        addLog('AUTOREPLY', `Oto-cevap silindi: "${removed[0]?.trigger}"`);
+      }
     }
-  }
 
-  res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
+    return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    console.error('Oto-cevap silmə xətası:', err.message);
+    return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
+  }
 });
 
 // Yeni xüsusi Slash (/) əmri əlavə et
 app.post('/commands/add', async (req, res) => {
-  if (!req.session.user) return res.redirect('/login');
+  try {
+    if (!req.session.user) return res.redirect('/login');
 
-  const guildId = req.body.guildId;
-  // Discord slash əmr adı yalnız kiçik ingilis hərfləri, rəqəm və _/- ola bilər
-  const rawName = (req.body.name || '').trim().toLowerCase().replace(/^\/+/, '');
-  const cleanName = rawName.replace(/[^a-z0-9_-]/g, '').slice(0, 32);
-  const description = (req.body.description || 'Xüsusi əmr').trim().slice(0, 100);
-  const response = (req.body.response || '').trim().slice(0, 1500);
+    const guildId = req.body.guildId;
+    const rawName = (req.body.name || '').trim().toLowerCase().replace(/^\/+/, '');
+    const cleanName = rawName.replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+    const description = (req.body.description || 'Xüsusi əmr').trim().slice(0, 100);
+    const response = (req.body.response || '').trim().slice(0, 1500);
 
-  if (!guildId || !cleanName || !response) {
-    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+(ingilis+herfleri)+ve+cavab+yazilmalidir`);
+    if (!guildId || !cleanName || !response) {
+      return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+(ingilis+herfleri)+ve+cavab+yazilmalidir`);
+    }
+
+    if (['ping', 'serverinfo', 'help'].includes(cleanName)) {
+      return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&err=Bu+ad+sistem+emri+ucun+ayrilib`);
+    }
+
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
+    let config = await GuildConfig.findOne({ guildId });
+    if (!config) {
+      config = new GuildConfig({ guildId });
+    }
+
+    const existingIdx = config.customCommands.findIndex((c) => c.name === cleanName);
+    if (existingIdx >= 0) {
+      config.customCommands[existingIdx] = { name: cleanName, description, response };
+    } else {
+      config.customCommands.push({ name: cleanName, description, response });
+    }
+
+    await config.save();
+    syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
+    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    console.error('Əmr əlavə xətası:', err.message);
+    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
-
-  if (['ping', 'serverinfo', 'help'].includes(cleanName)) {
-    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&err=Bu+ad+sistem+emri+ucun+ayrilib`);
-  }
-
-  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
-  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
-
-  let config = await GuildConfig.findOne({ guildId });
-  if (!config) {
-    config = new GuildConfig({ guildId });
-  }
-
-  const existingIdx = config.customCommands.findIndex((c) => c.name === cleanName);
-  if (existingIdx >= 0) {
-    config.customCommands[existingIdx] = { name: cleanName, description, response };
-  } else {
-    config.customCommands.push({ name: cleanName, description, response });
-  }
-
-  await config.save();
-  await syncGuildSlashCommands(guildId);
-  res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
 });
 
 // Xüsusi Slash (/) əmrini sil
 app.post('/commands/delete', async (req, res) => {
-  if (!req.session.user) return res.redirect('/login');
+  try {
+    if (!req.session.user) return res.redirect('/login');
 
-  const { guildId, name } = req.body;
-  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
-  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+    const { guildId, name } = req.body;
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
 
-  const config = await GuildConfig.findOne({ guildId });
-  if (config && Array.isArray(config.customCommands)) {
-    config.customCommands = config.customCommands.filter((c) => c.name !== name);
-    await config.save();
-    await syncGuildSlashCommands(guildId);
+    const config = await GuildConfig.findOne({ guildId });
+    if (config && Array.isArray(config.customCommands)) {
+      config.customCommands = config.customCommands.filter((c) => c.name !== name);
+      await config.save();
+      syncGuildSlashCommands(guildId).catch((err) => console.error('Sync xətası:', err.message));
+    }
+
+    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    console.error('Əmr silmə xətası:', err.message);
+    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
-
-  res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
 });
 
 // Ümumi ayarları və sistem əmrlərini yadda saxla
 app.post('/save-settings', async (req, res) => {
-  if (!req.session.user) return res.redirect('/login');
+  try {
+    if (!req.session.user) return res.redirect('/login');
 
-  const guildId = req.body.guildId || req.session.guilds?.[0]?.id;
-  const tab = req.body.tab || 'settings';
-  if (!guildId) return res.redirect('/?tab=' + tab);
+    const guildId = req.body.guildId || req.session.guilds?.[0]?.id;
+    const tab = req.body.tab || 'settings';
+    if (!guildId) return res.redirect('/?tab=' + tab);
 
-  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
-  if (!hasPermission) return res.status(403).send('Bu serveri idarə etmək icazəniz yoxdur.');
+    const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+    if (!hasPermission) return res.status(403).send('Bu serveri idarə etmək icazəniz yoxdur.');
 
-  const current = await GuildConfig.findOne({ guildId }).catch(() => null);
+    const current = await GuildConfig.findOne({ guildId }).catch(() => null);
 
-  const prefix = req.body.prefix !== undefined
-    ? (req.body.prefix || '/').trim().slice(0, 5)
-    : (current?.prefix || '/');
+    const prefix = req.body.prefix !== undefined
+      ? (req.body.prefix || '/').trim().slice(0, 5)
+      : (current?.prefix || '/');
 
-  const welcomeEnabled = req.body.welcomeEnabled !== undefined
-    ? req.body.welcomeEnabled === 'on'
-    : Boolean(current?.welcomeEnabled);
+    const welcomeEnabled = req.body.welcomeEnabled !== undefined
+      ? req.body.welcomeEnabled === 'on'
+      : Boolean(current?.welcomeEnabled);
 
-  const autoReplyEnabled = req.body.autoReplyEnabled !== undefined
-    ? req.body.autoReplyEnabled === 'on'
-    : (current?.autoReplyEnabled !== undefined ? current.autoReplyEnabled : true);
+    const autoReplyEnabled = req.body.autoReplyEnabled !== undefined
+      ? req.body.autoReplyEnabled === 'on'
+      : (current?.autoReplyEnabled !== undefined ? current.autoReplyEnabled : true);
 
-  const logsEnabled = req.body.logsEnabled !== undefined
-    ? req.body.logsEnabled === 'on'
-    : (current?.logsEnabled !== undefined ? current.logsEnabled : true);
+    const logsEnabled = req.body.logsEnabled !== undefined
+      ? req.body.logsEnabled === 'on'
+      : (current?.logsEnabled !== undefined ? current.logsEnabled : true);
 
-  let disabledCommands = current?.disabledCommands || [];
-  if (req.body.commandForm === '1') {
-    const allCmds = ['ping', 'serverinfo', 'help'];
-    const enabledList = Array.isArray(req.body.enabledCommands)
-      ? req.body.enabledCommands
-      : (req.body.enabledCommands ? [req.body.enabledCommands] : []);
-    disabledCommands = allCmds.filter((c) => !enabledList.includes(c));
+    let disabledCommands = current?.disabledCommands || [];
+    if (req.body.commandForm === '1') {
+      const allCmds = ['ping', 'serverinfo', 'help'];
+      const enabledList = Array.isArray(req.body.enabledCommands)
+        ? req.body.enabledCommands
+        : (req.body.enabledCommands ? [req.body.enabledCommands] : []);
+      disabledCommands = allCmds.filter((c) => !enabledList.includes(c));
+    }
+
+    await GuildConfig.findOneAndUpdate(
+      { guildId },
+      {
+        guildId,
+        prefix,
+        welcomeEnabled,
+        autoReplyEnabled,
+        logsEnabled,
+        disabledCommands
+      },
+      { upsert: true, new: true }
+    );
+
+    addLog('PANEL', `Server (${guildId}) üçün ayarlar yeniləndi.`);
+    return res.redirect(`/?tab=${encodeURIComponent(tab)}&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    console.error('Ayar saxlama xətası:', err.message);
+    return res.redirect(`/?tab=settings&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta+bas+verdi`);
   }
-
-  await GuildConfig.findOneAndUpdate(
-    { guildId },
-    {
-      guildId,
-      prefix,
-      welcomeEnabled,
-      autoReplyEnabled,
-      logsEnabled,
-      disabledCommands
-    },
-    { upsert: true, new: true }
-  );
-
-  addLog('PANEL', `Server (${guildId}) üçün ayarlar yeniləndi.`);
-  res.redirect(`/?tab=${encodeURIComponent(tab)}&guild=${encodeURIComponent(guildId)}&saved=1`);
 });
 
 // Discord OAuth2 giriş
