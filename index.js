@@ -4,7 +4,12 @@ const {
   REST,
   Routes,
   SlashCommandBuilder,
-  EmbedBuilder
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  PermissionsBitField
 } = require('discord.js');
 const express = require('express');
 const session = require('express-session');
@@ -47,7 +52,7 @@ if (MONGO_URI) {
     });
 }
 
-// Server ayarları, limitsiz Oto Cevap, limitsiz Slash Komutlar, AI və Level sxemi
+// Server ayarları sxemi
 const guildConfigSchema = new mongoose.Schema({
   guildId: { type: String, required: true, unique: true },
   prefix: { type: String, default: '/' },
@@ -83,6 +88,11 @@ const guildConfigSchema = new mongoose.Schema({
   },
   levelEnabled: { type: Boolean, default: true },
   levelChannelId: { type: String, default: '' },
+  ticketEnabled: { type: Boolean, default: true },
+  ticketPanelChannelId: { type: String, default: '' },
+  ticketCategoryId: { type: String, default: '' },
+  tempVoiceEnabled: { type: Boolean, default: true },
+  tempVoiceTriggerId: { type: String, default: '' },
   logsEnabled: { type: Boolean, default: true },
   disabledCommands: { type: [String], default: [] }
 }, { timestamps: true });
@@ -108,6 +118,11 @@ function defaultCfg(guildId) {
     aiSystemPrompt: 'Sən VexoriaMC Discord serverinin səmimi, qısa və köməksevər Azərbaycan dilli AI köməkçisisən.',
     levelEnabled: true,
     levelChannelId: '',
+    ticketEnabled: true,
+    ticketPanelChannelId: '',
+    ticketCategoryId: '',
+    tempVoiceEnabled: true,
+    tempVoiceTriggerId: '',
     logsEnabled: true,
     disabledCommands: []
   };
@@ -230,6 +245,39 @@ async function generateAIReply(userPrompt, systemPrompt) {
   }
   return `AI cavabı: "${cleanPrompt}" barədə sualını aldım! Tam AI cavabları üçün Render-də \`GEMINI_API_KEY\` və ya \`OPENAI_API_KEY\` əlavə et.`;
 }
+
+// ========================
+// TICKET PANELİ KÖMƏKÇİ FUNKSİYA
+// ========================
+async function sendTicketPanelToChannel(channel) {
+  if (!channel || !channel.isTextBased()) return false;
+
+  const embed = new EmbedBuilder()
+    .setColor(0xef4444)
+    .setTitle('🎫 VexoriaMC Dəstək / Ticket Paneli')
+    .setDescription(
+      'Adminlərlə əlaqə saxlamaq, şikayət və ya müraciət göndərmək üçün aşağıdakı **Ticket Aç** düyməsinə bas.\n\n' +
+      '• Hər istifadəçi üçün ayrıca şəxsi kanal açılır\n' +
+      '• İşin bitdikdə kanal daxilindən ticketi bağlaya bilərsən'
+    )
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('open_ticket_btn')
+      .setLabel('Ticket Aç')
+      .setEmoji('📩')
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  await channel.send({ embeds: [embed], components: [row] });
+  return true;
+}
+
+// ========================
+// ÖZƏL SƏS OTAQLARI İZLƏMƏ
+// ========================
+const tempCreatedVoiceChannels = new Set(); // channelId
 
 // ========================
 // XP & LEVEL-UP SİSTEMİ
@@ -368,24 +416,31 @@ const baseSlashCommands = [
     .setDescription('Cari XP və Level səviyyəni göstərir'),
   new SlashCommandBuilder()
     .setName('top')
-    .setDescription('Serverin XP liderlər cədvəlini göstərir')
+    .setDescription('Serverin XP liderlər cədvəlini göstərir'),
+  new SlashCommandBuilder()
+    .setName('ticket-panel')
+    .setDescription('Bu kanala düyməli Ticket açma paneli göndərir'),
+  new SlashCommandBuilder()
+    .setName('ticket-bagla')
+    .setDescription('Hazırkı ticket kanalını bağlayır və silir'),
+  new SlashCommandBuilder()
+    .setName('otaq-panel')
+    .setDescription('Özəl Otaq Yaratma səs kanalını yaradır və aktivləşdirir')
 ].map((cmd) => cmd.toJSON());
 
-// Global sistem əmrlərini qeydiyyatdan keçir
 async function registerGlobalCommands() {
   if (!TOKEN || !CLIENT_ID) return;
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
     console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
-    addLog('INFO', 'AI, Oyunlar və XP əmrləri yeniləndi.');
+    addLog('INFO', 'Ticket, Özəl Otaq, AI, Oyunlar və XP əmrləri yeniləndi.');
   } catch (err) {
     console.error('Global slash xətası:', err.message);
     addLog('ERROR', `Global slash xətası: ${err.message}`);
   }
 }
 
-// Konkret server üçün əlavə edilmiş xüsusi /əmrləri Discord-da sinxronlaşdır
 async function syncGuildSlashCommands(guildId) {
   if (!TOKEN || !CLIENT_ID || !guildId) return;
   try {
@@ -411,7 +466,8 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildVoiceStates
   ]
 });
 
@@ -428,8 +484,148 @@ client.once('ready', async () => {
   }
 });
 
-// Slash (/) əmrlərinin icrası (həm sistem, həm xüsusi əmrlər)
+// Özəl Səs Otağı Yaratma və Boş Otağı Silmə
+client.on('voiceStateUpdate', async (oldState, newState) => {
+  try {
+    const guild = newState.guild || oldState.guild;
+    if (!guild) return;
+    const config = await getConfigSafe(guild.id);
+
+    // 1. Trigger səs kanalına daxil olanda özəl otaq yarat
+    if (
+      config?.tempVoiceEnabled !== false &&
+      config?.tempVoiceTriggerId &&
+      newState.channelId === config.tempVoiceTriggerId &&
+      oldState.channelId !== config.tempVoiceTriggerId &&
+      newState.member &&
+      !newState.member.user.bot
+    ) {
+      const cleanUsername = newState.member.user.username.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'Oyunçu';
+      const createdChannel = await guild.channels.create({
+        name: `🔒 ${cleanUsername}-Otağı`,
+        type: ChannelType.GuildVoice,
+        parent: newState.channel?.parentId || null,
+        permissionOverwrites: [
+          {
+            id: guild.roles.everyone.id,
+            allow: [PermissionsBitField.Flags.Connect, PermissionsBitField.Flags.ViewChannel]
+          },
+          {
+            id: newState.member.id,
+            allow: [
+              PermissionsBitField.Flags.ManageChannels,
+              PermissionsBitField.Flags.MoveMembers,
+              PermissionsBitField.Flags.MuteMembers,
+              PermissionsBitField.Flags.DeafenMembers
+            ]
+          }
+        ]
+      });
+
+      tempCreatedVoiceChannels.add(createdChannel.id);
+      await newState.member.voice.setChannel(createdChannel).catch(() => {});
+      addLog('VOICE-ROOM', `${newState.member.user.tag} üçün özəl səs otağı yaradıldı.`);
+    }
+
+    // 2. Yaradılmış özəl otaq boş qalanda avtomatik sil
+    if (oldState.channelId && tempCreatedVoiceChannels.has(oldState.channelId)) {
+      const leftChannel = guild.channels.cache.get(oldState.channelId);
+      if (leftChannel && leftChannel.members.size === 0) {
+        tempCreatedVoiceChannels.delete(leftChannel.id);
+        await leftChannel.delete().catch(() => {});
+        addLog('VOICE-ROOM', `Boş qalan özəl otaq silindi: ${leftChannel.name}`);
+      }
+    }
+  } catch (err) {
+    console.error('Özəl səs otağı xətası:', err.message);
+  }
+});
+
+// Düymə və Slash (/) əmrlərinin icrası
 client.on('interactionCreate', async (interaction) => {
+  // Ticket Düymələri
+  if (interaction.isButton()) {
+    if (interaction.customId === 'open_ticket_btn') {
+      const guild = interaction.guild;
+      if (!guild) return;
+
+      const config = await getConfigSafe(guild.id);
+      const safeName = `ticket-${interaction.user.username.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 18) || interaction.user.id}`;
+
+      const existing = guild.channels.cache.find((ch) => ch.name === safeName);
+      if (existing) {
+        return interaction.reply({
+          content: `Sənin artıq açıq ticket kanalın var: <#${existing.id}>`,
+          ephemeral: true
+        });
+      }
+
+      try {
+        const ticketChannel = await guild.channels.create({
+          name: safeName,
+          type: ChannelType.GuildText,
+          parent: config?.ticketCategoryId || null,
+          permissionOverwrites: [
+            {
+              id: guild.roles.everyone.id,
+              deny: [PermissionsBitField.Flags.ViewChannel]
+            },
+            {
+              id: interaction.user.id,
+              allow: [
+                PermissionsBitField.Flags.ViewChannel,
+                PermissionsBitField.Flags.SendMessages,
+                PermissionsBitField.Flags.ReadMessageHistory
+              ]
+            },
+            {
+              id: client.user.id,
+              allow: [
+                PermissionsBitField.Flags.ViewChannel,
+                PermissionsBitField.Flags.SendMessages,
+                PermissionsBitField.Flags.ManageChannels
+              ]
+            }
+          ]
+        });
+
+        const closeRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('close_ticket_btn')
+            .setLabel('Ticketi Bağla')
+            .setEmoji('🔒')
+            .setStyle(ButtonStyle.Secondary)
+        );
+
+        await ticketChannel.send({
+          content: `Salam <@${interaction.user.id}>! Ticketin açıldı. Problemini və ya sualını bura yaz, səlahiyyətli şəxslər tezliklə cavab verəcək.`,
+          components: [closeRow]
+        });
+
+        addLog('TICKET', `${interaction.user.tag} yeni ticket açdı (#${ticketChannel.name}).`);
+        return interaction.reply({
+          content: `✅ Ticket kanalın yaradıldı: <#${ticketChannel.id}>`,
+          ephemeral: true
+        });
+      } catch (err) {
+        console.error('Ticket yaratma xətası:', err.message);
+        return interaction.reply({
+          content: 'Ticket kanalı yaradılarkən xəta baş verdi. Botun `Manage Channels` icazəsini yoxla.',
+          ephemeral: true
+        });
+      }
+    }
+
+    if (interaction.customId === 'close_ticket_btn') {
+      await interaction.reply('🔒 Ticket 3 saniyə sonra bağlanacaq...');
+      addLog('TICKET', `${interaction.user.tag} #${interaction.channel?.name} ticketini bağladı.`);
+      setTimeout(() => {
+        interaction.channel?.delete().catch(() => {});
+      }, 3000);
+      return;
+    }
+  }
+
   if (!interaction.isChatInputCommand()) return;
 
   const { commandName, guild } = interaction;
@@ -455,9 +651,6 @@ client.on('interactionCreate', async (interaction) => {
 
   if (commandName === 'ping') {
     await interaction.reply(`Pong! Gecikmə: **${client.ws.ping}ms** | Sistem: **Online**`);
-    if (!config || config.logsEnabled !== false) {
-      addLog('CMD', `${interaction.user.tag} /ping əmrini işlətdi.`);
-    }
   } else if (commandName === 'serverinfo') {
     if (!guild) {
       return interaction.reply({ content: 'Bu əmr yalnız server daxilində işləyir.', ephemeral: true });
@@ -468,13 +661,10 @@ client.on('interactionCreate', async (interaction) => {
       .addFields(
         { name: 'Server ID', value: `\`${guild.id}\``, inline: true },
         { name: 'Üzv sayı', value: `${guild.memberCount || 'Bilinmir'}`, inline: true },
-        { name: 'Aktiv Prefix', value: `\`${config?.prefix || '/'}\``, inline: true }
+        { name: 'AI Status', value: config?.aiEnabled !== false ? 'Aktiv' : 'Sönülü', inline: true }
       )
       .setTimestamp();
     await interaction.reply({ embeds: [embed] });
-    if (!config || config.logsEnabled !== false) {
-      addLog('CMD', `${interaction.user.tag} /serverinfo əmrini işlətdi.`);
-    }
   } else if (commandName === 'help') {
     const customNames = (config?.customCommands || []).map((c) => `• \`/${c.name}\` — ${c.description}`);
     const lines = [
@@ -482,6 +672,8 @@ client.on('interactionCreate', async (interaction) => {
       '• `/ai` — Gemini / OpenAI ilə söhbət et',
       '• `/oyun` — Minecraft sualları və mini oyunlar (+XP)',
       '• `/rank` & `/top` — XP və Level sıralaması',
+      '• `/ticket-panel` & `/ticket-bagla` — Ticket sistemi',
+      '• `/otaq-panel` — Özəl səs otağı yaratma kanalı',
       '• `/ping` • `/serverinfo` • `/help`'
     ];
     if (customNames.length > 0) {
@@ -528,6 +720,33 @@ client.on('interactionCreate', async (interaction) => {
       .map((u, i) => `**${i + 1}.** ${u.username} — Level **${u.level}** (${u.xp} XP)`)
       .join('\n');
     await interaction.reply(`🏆 **${guild.name} Liderlər Cədvəli:**\n${text}`);
+  } else if (commandName === 'ticket-panel') {
+    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
+    await sendTicketPanelToChannel(interaction.channel);
+    await interaction.reply({ content: '✅ Ticket paneli bu kanala göndərildi!', ephemeral: true });
+  } else if (commandName === 'ticket-bagla') {
+    if (!interaction.channel?.name?.startsWith('ticket-')) {
+      return interaction.reply({ content: 'Bu əmr yalnız ticket kanallarında işləyir.', ephemeral: true });
+    }
+    await interaction.reply('🔒 Ticket bağlanır...');
+    setTimeout(() => interaction.channel.delete().catch(() => {}), 2500);
+  } else if (commandName === 'otaq-panel') {
+    if (!guild) return interaction.reply({ content: 'Bu əmr yalnız serverdə işləyir.', ephemeral: true });
+    try {
+      const voiceCh = await guild.channels.create({
+        name: '🎙️ Özəl Otaq Yarat',
+        type: ChannelType.GuildVoice
+      });
+      await setConfigSafe(guild.id, {
+        ...config,
+        tempVoiceEnabled: true,
+        tempVoiceTriggerId: voiceCh.id
+      });
+      addLog('VOICE-ROOM', `Özəl otaq yaratma kanalı yaradıldı: ${voiceCh.name}`);
+      await interaction.reply(`✅ **${voiceCh.name}** səs kanalı yaradıldı! Bu kanala girən kimi hər kəsə özəl otaq açılacaq.`);
+    } catch (err) {
+      await interaction.reply({ content: 'Səs kanalı yaradıla bilmədi. Botun icazələrini yoxla.', ephemeral: true });
+    }
   }
 });
 
@@ -623,6 +842,14 @@ function getGuildTextChannels(guildId) {
     .map((ch) => ({ id: ch.id, name: ch.name }));
 }
 
+function getGuildVoiceChannels(guildId) {
+  const g = client.guilds?.cache?.get(guildId);
+  if (!g) return [];
+  return g.channels.cache
+    .filter((ch) => ch.type === ChannelType.GuildVoice)
+    .map((ch) => ({ id: ch.id, name: ch.name }));
+}
+
 // Ana səhifə
 app.get('/', async (req, res) => {
   const tab = req.query.tab || 'overview';
@@ -634,12 +861,14 @@ app.get('/', async (req, res) => {
   }
 
   const channels = selectedGuildId ? getGuildTextChannels(selectedGuildId) : [];
+  const voiceChannels = selectedGuildId ? getGuildVoiceChannels(selectedGuildId) : [];
 
   res.render('index', {
     user: req.session.user || null,
     guilds: req.session.guilds || [],
     selectedGuildId,
     channels,
+    voiceChannels,
     activeConfig: activeConfig || defaultCfg(selectedGuildId || ''),
     tab,
     logs: systemLogs,
@@ -653,6 +882,27 @@ app.get('/', async (req, res) => {
     saved: req.query.saved === '1',
     errorMsg: req.query.err || null
   });
+});
+
+// Paneldən Ticket Paneli göndər
+app.post('/ticket/send-panel', async (req, res) => {
+  try {
+    if (!req.session.user) return res.redirect('/login');
+    const guildId = req.body.guildId;
+    const channelId = req.body.ticketPanelChannelId;
+
+    const guild = client.guilds?.cache?.get(guildId);
+    const channel = guild?.channels?.cache?.get(channelId);
+    if (!channel) {
+      return res.redirect(`/?tab=panels&guild=${encodeURIComponent(guildId || '')}&err=Ticket+kanali+tapilmadi`);
+    }
+
+    await sendTicketPanelToChannel(channel);
+    addLog('TICKET', `#${channel.name} kanalına Ticket paneli göndərildi.`);
+    return res.redirect(`/?tab=panels&guild=${encodeURIComponent(guildId)}&saved=1`);
+  } catch (err) {
+    return res.redirect(`/?tab=panels&guild=${encodeURIComponent(req.body.guildId || '')}&err=Panel+gonderile+bilmedi`);
+  }
 });
 
 // Yeni Oto Cevap əlavə et
@@ -733,7 +983,7 @@ app.post('/commands/add', async (req, res) => {
       return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+(ingilis+herfleri)+ve+cavab+yazilmalidir`);
     }
 
-    const reserved = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top'];
+    const reserved = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top', 'ticket-panel', 'ticket-bagla', 'otaq-panel'];
     if (reserved.includes(cleanName)) {
       return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&err=Bu+ad+sistem+emri+ucun+ayrilib`);
     }
@@ -782,7 +1032,7 @@ app.post('/commands/delete', async (req, res) => {
   }
 });
 
-// Ümumi, AI, Level-Up və sistem əmrlərini yadda saxla
+// Ümumi, AI, Level-Up, Ticket və Özəl Otaq ayarlarını yadda saxla
 app.post('/save-settings', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
@@ -832,9 +1082,25 @@ app.post('/save-settings', async (req, res) => {
       ? req.body.levelChannelId.trim()
       : (current?.levelChannelId || '');
 
+    const ticketEnabled = req.body.panelsForm === '1'
+      ? req.body.ticketEnabled === 'on'
+      : (current?.ticketEnabled !== undefined ? current.ticketEnabled : true);
+
+    const ticketPanelChannelId = req.body.ticketPanelChannelId !== undefined
+      ? req.body.ticketPanelChannelId.trim()
+      : (current?.ticketPanelChannelId || '');
+
+    const tempVoiceEnabled = req.body.panelsForm === '1'
+      ? req.body.tempVoiceEnabled === 'on'
+      : (current?.tempVoiceEnabled !== undefined ? current.tempVoiceEnabled : true);
+
+    const tempVoiceTriggerId = req.body.tempVoiceTriggerId !== undefined
+      ? req.body.tempVoiceTriggerId.trim()
+      : (current?.tempVoiceTriggerId || '');
+
     let disabledCommands = current?.disabledCommands || [];
     if (req.body.commandForm === '1') {
-      const allCmds = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top'];
+      const allCmds = ['ping', 'serverinfo', 'help', 'ai', 'oyun', 'rank', 'top', 'ticket-panel', 'ticket-bagla', 'otaq-panel'];
       const enabledList = Array.isArray(req.body.enabledCommands)
         ? req.body.enabledCommands
         : (req.body.enabledCommands ? [req.body.enabledCommands] : []);
@@ -852,6 +1118,10 @@ app.post('/save-settings', async (req, res) => {
       aiSystemPrompt,
       levelEnabled,
       levelChannelId,
+      ticketEnabled,
+      ticketPanelChannelId,
+      tempVoiceEnabled,
+      tempVoiceTriggerId,
       disabledCommands
     });
 
@@ -916,7 +1186,7 @@ app.get('/callback', async (req, res) => {
 
 // Köhnə /manage/:guildId yönləndirməsi
 app.get('/manage/:guildId', (req, res) => {
-  res.redirect(`/?tab=ai&guild=${encodeURIComponent(req.params.guildId)}`);
+  res.redirect(`/?tab=panels&guild=${encodeURIComponent(req.params.guildId)}`);
 });
 
 // Çıxış
