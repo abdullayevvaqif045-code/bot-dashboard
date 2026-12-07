@@ -28,7 +28,7 @@
     a { color: inherit; text-decoration: none; }
     .layout { display: flex; min-height: 100vh; }
     .sidebar {
-      width: 255px;
+      width: 260px;
       background: var(--panel);
       border-right: 1px solid var(--border);
       padding: 20px 14px;
@@ -131,6 +131,8 @@
       </div>
 
       <a class="nav-item <%= tab === 'overview' ? 'active' : '' %>" href="/?tab=overview<%= qGuild %>">📊 Ümumi Baxış</a>
+      <a class="nav-item <%= tab === 'announcement' ? 'active' : '' %>" href="/?tab=announcement<%= qGuild %>">📢 Duyuru Göndər</a>
+      <a class="nav-item <%= tab === 'custompanel' ? 'active' : '' %>" href="/?tab=custompanel<%= qGuild %>">🧩 Xüsusi Panel Yarat</a>
       <a class="nav-item <%= tab === 'panels' ? 'active' : '' %>" href="/?tab=panels<%= qGuild %>">🎫 4 Ticket & Səs Otağı</a>
       <a class="nav-item <%= tab === 'games' ? 'active' : '' %>" href="/?tab=games<%= qGuild %>">🎮 OwO, Sayma & Söz</a>
       <a class="nav-item <%= tab === 'ai' ? 'active' : '' %>" href="/?tab=ai<%= qGuild %>">🤖 AI & Level-Up</a>
@@ -206,14 +208,89 @@
             <div class="stat-card"><div class="stat-label">Bot Statusu</div><div class="stat-value"><%= botOnline ? 'Online' : 'Offline' %></div></div>
             <div class="stat-card"><div class="stat-label">Ping</div><div class="stat-value"><%= ping %>ms</div></div>
             <div class="stat-card"><div class="stat-label">Serverlər</div><div class="stat-value"><%= guildCount %></div></div>
-            <div class="stat-card"><div class="stat-label">Oto Cevap</div><div class="stat-value"><%= (activeConfig?.autoReplies || []).length %></div></div>
+            <div class="stat-card"><div class="stat-label">Xüsusi Panellər</div><div class="stat-value"><%= (activeConfig?.customPanels || []).length %></div></div>
             <div class="stat-card"><div class="stat-label">Xüsusi /Əmr</div><div class="stat-value"><%= (activeConfig?.customCommands || []).length %></div></div>
           </div>
           <div class="panel-card">
             <h3>Aktiv Sistemlər & Əmrlər</h3>
             <p style="color: var(--muted); margin-bottom: 0;">
-              Moderasiya: <code>/clear</code>, <code>/kick</code>, <code>/ban</code>, <code>/mute</code> • 4 Ayrı Ticket Paneli • Kateqoriyalı Özəl Səs Otaqları & Səs Paneli (<code>/ses-panel</code>, <code>/ses-at</code>, <code>/ses-ekle</code>) • OwO • Sayı Sayma • Söz Oyunu • Gemini & OpenAI AI.
+              Duyuru (<code>/duyuru</code> & Panel) • Xüsusi Panel Yaradıcı • 4 Ayrı Ticket Paneli • Kateqoriyalı Özəl Səs Otaqları & Səs Paneli • Moderasiya (<code>/clear</code>, <code>/kick</code>, <code>/ban</code>, <code>/mute</code>) • Admin-only Xüsusi `/` Əmrlər • OwO • Sayı Sayma • Söz Oyunu • Gemini & OpenAI AI.
             </p>
+          </div>
+        <% } %>
+
+        <% if (tab === 'announcement') { %>
+          <div class="panel-card">
+            <h3>📢 Duyuru / Elan Göndər</h3>
+            <form method="POST" action="/announcement/send">
+              <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
+
+              <label for="annChannel">Kanal Seç</label>
+              <select id="annChannel" name="channelId">
+                <% (channels || []).forEach(ch => { %>
+                  <option value="<%= ch.id %>">#<%= ch.name %></option>
+                <% }) %>
+              </select>
+
+              <label for="annTitle">Başlıq</label>
+              <input type="text" id="annTitle" name="title" placeholder="Yeni Sezon Başladı!" required />
+
+              <label for="annColor">Rəng (HEX)</label>
+              <input type="text" id="annColor" name="color" value="#ef4444" />
+
+              <label for="annDesc">Duyuru Mətni</label>
+              <textarea id="annDesc" name="description" placeholder="Elan mətnini bura yaz..." required></textarea>
+
+              <div style="margin-top: 14px;">
+                <button class="btn" type="submit">📢 Duyurunu Göndər</button>
+              </div>
+            </form>
+          </div>
+        <% } %>
+
+        <% if (tab === 'custompanel') { %>
+          <div class="panel-card">
+            <h3>🧩 İstədiyin Kimi Xüsusi Panel Yarat</h3>
+            <form method="POST" action="/custom-panel/create">
+              <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
+
+              <label for="cpChannel">Göndəriləcək Kanal</label>
+              <select id="cpChannel" name="channelId">
+                <% (channels || []).forEach(ch => { %>
+                  <option value="<%= ch.id %>">#<%= ch.name %></option>
+                <% }) %>
+              </select>
+
+              <label for="cpTitle">Panel Başlığı</label>
+              <input type="text" id="cpTitle" name="title" placeholder="Məs: Qaydalar & IP Məlumatı" required />
+
+              <label for="cpColor">Panel Rəngi (HEX)</label>
+              <input type="text" id="cpColor" name="color" value="#3b82f6" />
+
+              <label for="cpDesc">Panel Mətni</label>
+              <textarea id="cpDesc" name="description" placeholder="Paneldə görünəcək mətni yaz..." required></textarea>
+
+              <label for="cpBtn">Düymə Mətni</label>
+              <input type="text" id="cpBtn" name="buttonLabel" value="IP-ni Gör" />
+
+              <label for="cpReply">Düyməyə Basanda İstifadəçiyə Gələcək Cavab</label>
+              <input type="text" id="cpReply" name="buttonReply" value="Server IP: play.vexoriamc.xyz" />
+
+              <div style="margin-top: 14px;">
+                <button class="btn" type="submit">+ Paneli Yarat və Kanala Göndər</button>
+              </div>
+            </form>
+
+            <div class="item-list">
+              <% (activeConfig?.customPanels || []).forEach(p => { %>
+                <div class="list-row">
+                  <div>
+                    <strong><%= p.title %></strong> — <span class="pill"><%= p.buttonLabel %></span>
+                    <div style="font-size: 13px; color: var(--muted); margin-top: 4px;"><%= p.description %></div>
+                  </div>
+                </div>
+              <% }) %>
+            </div>
           </div>
         <% } %>
 
@@ -399,15 +476,21 @@
 
         <% if (tab === 'commands') { %>
           <div class="panel-card">
-            <h3>⚡ Limitsiz Xüsusi Slash (/) Komutlar</h3>
+            <h3>⚡ Limitsiz Xüsusi Slash (/) Komutlar (Admin-Only Dəstəyi)</h3>
             <form method="POST" action="/commands/add">
               <input type="hidden" name="guildId" value="<%= selectedGuildId || '' %>" />
-              <label for="cmdName">Əmr adı</label>
+              <label for="cmdName">Əmr adı (məs: duyuru-test, bakim)</label>
               <input type="text" id="cmdName" name="name" required />
               <label for="cmdDesc">Təsvir</label>
               <input type="text" id="cmdDesc" name="description" />
               <label for="cmdResp">Əmr cavabı</label>
               <textarea id="cmdResp" name="response" required></textarea>
+
+              <div class="check-row">
+                <input type="checkbox" id="adminOnly" name="adminOnly" />
+                <label for="adminOnly" style="margin:0;">Bu əmri yalnız yönəticilər (Admin) işlədə bilsin</label>
+              </div>
+
               <div style="margin-top: 14px;"><button class="btn" type="submit">+ Slash Əmr Əlavə Et</button></div>
             </form>
 
@@ -415,7 +498,11 @@
               <% (activeConfig?.customCommands || []).forEach(cmd => { %>
                 <div class="list-row">
                   <div>
-                    <strong>/<%= cmd.name %></strong> — <span style="color: var(--muted);"><%= cmd.description %></span>
+                    <strong>/<%= cmd.name %></strong>
+                    <% if (cmd.adminOnly) { %>
+                      <span class="pill pill-warn">Yalnız Yönəticilər</span>
+                    <% } %>
+                    — <span style="color: var(--muted);"><%= cmd.description %></span>
                     <div style="font-size: 13px; margin-top: 4px;"><%= cmd.response %></div>
                   </div>
                   <form method="POST" action="/commands/delete">
