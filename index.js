@@ -13,6 +13,7 @@ const axios = require('axios');
 const path = require('path');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 
 const {
@@ -23,12 +24,12 @@ const {
   MONGO_URI
 } = process.env;
 
-// Son sistem logları (yaddaşda saxlanır)
+// Sistem logları (yaddaşda saxlanır)
 const systemLogs = [];
 function addLog(type, message) {
   const time = new Date().toLocaleTimeString('az-AZ', { hour12: false });
   systemLogs.unshift({ id: Date.now() + Math.random(), time, type, message });
-  if (systemLogs.length > 50) systemLogs.pop();
+  if (systemLogs.length > 60) systemLogs.pop();
 }
 
 // MongoDB bağlantısı
@@ -44,22 +45,42 @@ if (MONGO_URI) {
     });
 }
 
-// Server ayarları sxemi
+// Server ayarları, limitsiz Oto Cevap və limitsiz Slash Komutlar sxemi
 const guildConfigSchema = new mongoose.Schema({
   guildId: { type: String, required: true, unique: true },
   prefix: { type: String, default: '/' },
   welcomeEnabled: { type: Boolean, default: false },
-  autoReplyEnabled: { type: Boolean, default: false },
-  autoReplyTrigger: { type: String, default: 'salam' },
-  autoReplyResponse: { type: String, default: 'Salam! VexoriaMC botuna xoş gəlmisən.' },
+  autoReplyEnabled: { type: Boolean, default: true },
+  autoReplies: {
+    type: [
+      {
+        trigger: { type: String, required: true },
+        response: { type: String, required: true }
+      }
+    ],
+    default: [
+      { trigger: 'sa', response: 'Aleykum salam! Xoş gəlmisən.' },
+      { trigger: 'necesiz', response: 'Yaxşıyıq, sən necəsən?' }
+    ]
+  },
+  customCommands: {
+    type: [
+      {
+        name: { type: String, required: true },
+        description: { type: String, default: 'Xüsusi əmr' },
+        response: { type: String, required: true }
+      }
+    ],
+    default: []
+  },
   logsEnabled: { type: Boolean, default: true },
   disabledCommands: { type: [String], default: [] }
 }, { timestamps: true });
 
 const GuildConfig = mongoose.model('GuildConfig', guildConfigSchema);
 
-// Slash (/) əmrlərinin siyahısı
-const slashCommands = [
+// Əsas sistem Slash (/) əmrləri
+const baseSlashCommands = [
   new SlashCommandBuilder()
     .setName('ping')
     .setDescription('Botun gecikməsini və statusunu göstərir'),
@@ -68,19 +89,41 @@ const slashCommands = [
     .setDescription('Cari Discord serveri haqqında məlumat verir'),
   new SlashCommandBuilder()
     .setName('help')
-    .setDescription('VexoriaMC botunun mövcud əmrlərini göstərir')
+    .setDescription('VexoriaMC botunun bütün əmrlərini göstərir')
 ].map((cmd) => cmd.toJSON());
 
-async function registerSlashCommands() {
+// Global sistem əmrlərini qeydiyyatdan keçir
+async function registerGlobalCommands() {
   if (!TOKEN || !CLIENT_ID) return;
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
-    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: slashCommands });
-    console.log('Slash (/) əmrləri uğurla qeydiyyatdan keçdi.');
-    addLog('INFO', 'Slash (/) əmrləri Discord-da yeniləndi.');
+    await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
+    console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
+    addLog('INFO', 'Əsas Slash (/) əmrləri yeniləndi.');
   } catch (err) {
-    console.error('Slash əmr qeydiyyat xətası:', err.message);
-    addLog('ERROR', `Slash əmr qeydiyyat xətası: ${err.message}`);
+    console.error('Global slash xətası:', err.message);
+    addLog('ERROR', `Global slash xətası: ${err.message}`);
+  }
+}
+
+// Konkret server üçün əlavə edilmiş xüsusi /əmrləri Discord-da sinxronlaşdır
+async function syncGuildSlashCommands(guildId) {
+  if (!TOKEN || !CLIENT_ID || !guildId) return;
+  try {
+    const config = await GuildConfig.findOne({ guildId }).catch(() => null);
+    const customList = (config?.customCommands || []).map((c) =>
+      new SlashCommandBuilder()
+        .setName(c.name)
+        .setDescription((c.description || 'Xüsusi əmr').slice(0, 100))
+        .toJSON()
+    );
+
+    const rest = new REST({ version: '10' }).setToken(TOKEN);
+    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guildId), { body: customList });
+    addLog('CMD', `Server (${guildId}) üçün ${customList.length} xüsusi /əmr yeniləndi.`);
+  } catch (err) {
+    console.error('Guild slash sinxronizasiya xətası:', err.message);
+    addLog('ERROR', `Guild slash xətası (${guildId}): ${err.message}`);
   }
 }
 
@@ -96,30 +139,47 @@ const client = new Client({
 client.once('ready', async () => {
   console.log(`Bot aktivdir: ${client.user.tag}`);
   addLog('ONLINE', `Bot aktivdir: ${client.user.tag}`);
-  await registerSlashCommands();
+  await registerGlobalCommands();
+
+  const configs = await GuildConfig.find({}).catch(() => []);
+  for (const cfg of configs) {
+    if (cfg.customCommands && cfg.customCommands.length > 0) {
+      await syncGuildSlashCommands(cfg.guildId);
+    }
+  }
 });
 
-// Slash (/) əmrlərinin icrası
+// Slash (/) əmrlərinin icrası (həm sistem, həm xüsusi əmrlər)
 client.on('interactionCreate', async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
 
   const { commandName, guild } = interaction;
-  let config = null;
-  if (guild) {
-    config = await GuildConfig.findOne({ guildId: guild.id }).catch(() => null);
+  const config = guild ? await GuildConfig.findOne({ guildId: guild.id }).catch(() => null) : null;
+
+  // Əvvəlcə xüsusi əlavə edilmiş /əmrləri yoxla
+  if (config && Array.isArray(config.customCommands)) {
+    const customCmd = config.customCommands.find((c) => c.name === commandName);
+    if (customCmd) {
+      await interaction.reply(customCmd.response);
+      if (config.logsEnabled !== false) {
+        addLog('CMD', `${interaction.user.tag} /${commandName} xüsusi əmrini işlətdi.`);
+      }
+      return;
+    }
   }
 
-  if (config && Array.isArray(config.disabledCommands) && config.disabledCommands.includes(commandName)) {
+  // Sistem əmri deaktiv edilibsə
+  if (config?.disabledCommands?.includes(commandName)) {
     return interaction.reply({
-      content: `\`/${commandName}\` əmri bu serverdə paneldən söndürülüb.`,
+      content: `\`/${commandName}\` əmri paneldən söndürülüb.`,
       ephemeral: true
     });
   }
 
   if (commandName === 'ping') {
     await interaction.reply(`Pong! Gecikmə: **${client.ws.ping}ms** | Sistem: **Online**`);
-    if (!config || config.logsEnabled) {
-      addLog('CMD', `${interaction.user.tag} /ping əmrini işlətdi (${guild ? guild.name : 'DM'}).`);
+    if (!config || config.logsEnabled !== false) {
+      addLog('CMD', `${interaction.user.tag} /ping əmrini işlətdi.`);
     }
   } else if (commandName === 'serverinfo') {
     if (!guild) {
@@ -135,44 +195,51 @@ client.on('interactionCreate', async (interaction) => {
       )
       .setTimestamp();
     await interaction.reply({ embeds: [embed] });
-    if (!config || config.logsEnabled) {
-      addLog('CMD', `${interaction.user.tag} /serverinfo əmrini işlətdi (${guild.name}).`);
+    if (!config || config.logsEnabled !== false) {
+      addLog('CMD', `${interaction.user.tag} /serverinfo əmrini işlətdi.`);
     }
   } else if (commandName === 'help') {
-    await interaction.reply(
-      '**VexoriaMC Bot Əmrləri:**\n' +
-      '• `/ping` — Botun gecikməsini yoxlayır\n' +
-      '• `/serverinfo` — Server məlumatlarını göstərir\n' +
+    const customNames = (config?.customCommands || []).map((c) => `• \`/${c.name}\` — ${c.description}`);
+    const lines = [
+      '**VexoriaMC Sistem Əmrləri:**',
+      '• `/ping` — Botun gecikməsini yoxlayır',
+      '• `/serverinfo` — Server məlumatlarını göstərir',
       '• `/help` — Əmr siyahısını göstərir'
-    );
+    ];
+    if (customNames.length > 0) {
+      lines.push('', '**Xüsusi Server Əmrləri:**', ...customNames);
+    }
+    await interaction.reply(lines.join('\n'));
   }
 });
 
-// Mesaj əmrləri və Oto Cevap
+// Mesaj əmrləri və limitsiz Oto Cevap
 client.on('messageCreate', async (message) => {
   if (message.author.bot || !message.guild) return;
 
   const config = await GuildConfig.findOne({ guildId: message.guild.id }).catch(() => null);
   const prefix = config?.prefix || '/';
 
-  // Oto Cevap yoxlanışı
-  if (config?.autoReplyEnabled && config.autoReplyTrigger && config.autoReplyResponse) {
+  // Oto Cevap siyahısı üzrə yoxlanış
+  if (config?.autoReplyEnabled !== false && Array.isArray(config?.autoReplies)) {
     const contentLower = message.content.trim().toLowerCase();
-    const triggerLower = config.autoReplyTrigger.trim().toLowerCase();
-    if (triggerLower && contentLower === triggerLower) {
-      await message.reply(config.autoReplyResponse).catch(() => {});
-      if (config.logsEnabled) {
-        addLog('AUTOREPLY', `${message.guild.name}: "${config.autoReplyTrigger}" açar sözünə cavab verildi.`);
+    const matched = config.autoReplies.find(
+      (item) => item.trigger && item.trigger.trim().toLowerCase() === contentLower
+    );
+    if (matched) {
+      await message.reply(matched.response).catch(() => {});
+      if (config.logsEnabled !== false) {
+        addLog('AUTOREPLY', `${message.guild.name}: "${matched.trigger}" -> cavab verildi.`);
       }
       return;
     }
   }
 
-  // Prefix əmri (!ping və ya seçilmiş prefix + ping)
+  // Prefix əmri
   if (message.content === `${prefix}ping` || message.content === '!ping') {
     if (config?.disabledCommands?.includes('ping')) return;
     await message.reply(`Pong! Gecikmə: **${client.ws.ping}ms**`);
-    if (!config || config.logsEnabled) {
+    if (!config || config.logsEnabled !== false) {
       addLog('CMD', `${message.author.tag} ${prefix}ping əmrini işlətdi.`);
     }
   }
@@ -196,7 +263,7 @@ app.use(session({
   saveUninitialized: false
 }));
 
-// Ana səhifə (Tünd panel + yan menyu)
+// Ana səhifə
 app.get('/', async (req, res) => {
   const tab = req.query.tab || 'overview';
   const selectedGuildId = req.query.guild || (req.session.guilds?.[0]?.id) || null;
@@ -214,9 +281,12 @@ app.get('/', async (req, res) => {
       guildId: selectedGuildId || '',
       prefix: '/',
       welcomeEnabled: false,
-      autoReplyEnabled: false,
-      autoReplyTrigger: 'salam',
-      autoReplyResponse: 'Salam! VexoriaMC botuna xoş gəlmisən.',
+      autoReplyEnabled: true,
+      autoReplies: [
+        { trigger: 'sa', response: 'Aleykum salam! Xoş gəlmisən.' },
+        { trigger: 'necesiz', response: 'Yaxşıyıq, sən necəsən?' }
+      ],
+      customCommands: [],
       logsEnabled: true,
       disabledCommands: []
     },
@@ -227,11 +297,125 @@ app.get('/', async (req, res) => {
     botOnline: Boolean(client.user),
     ping: client.ws.ping >= 0 ? client.ws.ping : 0,
     guildCount: client.guilds?.cache?.size || 0,
-    saved: req.query.saved === '1'
+    saved: req.query.saved === '1',
+    errorMsg: req.query.err || null
   });
 });
 
-// Paneldən ayarları yadda saxlamaq
+// Yeni Oto Cevap əlavə et
+app.post('/autoreply/add', async (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+
+  const guildId = req.body.guildId;
+  const trigger = (req.body.trigger || '').trim().slice(0, 100);
+  const response = (req.body.response || '').trim().slice(0, 1000);
+
+  if (!guildId || !trigger || !response) {
+    return res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId || '')}&err=Bos+sahe+buraxmayin`);
+  }
+
+  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
+  let config = await GuildConfig.findOne({ guildId });
+  if (!config) {
+    config = new GuildConfig({ guildId });
+  }
+
+  const existingIndex = config.autoReplies.findIndex(
+    (item) => item.trigger.toLowerCase() === trigger.toLowerCase()
+  );
+
+  if (existingIndex >= 0) {
+    config.autoReplies[existingIndex].response = response;
+  } else {
+    config.autoReplies.push({ trigger, response });
+  }
+
+  await config.save();
+  addLog('AUTOREPLY', `Yeni oto-cevap əlavə edildi: "${trigger}"`);
+  res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
+});
+
+// Oto Cevap sil
+app.post('/autoreply/delete', async (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+
+  const { guildId, index } = req.body;
+  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
+  const config = await GuildConfig.findOne({ guildId });
+  if (config && Array.isArray(config.autoReplies)) {
+    const idx = Number(index);
+    if (!Number.isNaN(idx) && idx >= 0 && idx < config.autoReplies.length) {
+      const removed = config.autoReplies.splice(idx, 1);
+      await config.save();
+      addLog('AUTOREPLY', `Oto-cevap silindi: "${removed[0]?.trigger}"`);
+    }
+  }
+
+  res.redirect(`/?tab=autoreply&guild=${encodeURIComponent(guildId)}&saved=1`);
+});
+
+// Yeni xüsusi Slash (/) əmri əlavə et
+app.post('/commands/add', async (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+
+  const guildId = req.body.guildId;
+  // Discord slash əmr adı yalnız kiçik ingilis hərfləri, rəqəm və _/- ola bilər
+  const rawName = (req.body.name || '').trim().toLowerCase().replace(/^\/+/, '');
+  const cleanName = rawName.replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  const description = (req.body.description || 'Xüsusi əmr').trim().slice(0, 100);
+  const response = (req.body.response || '').trim().slice(0, 1500);
+
+  if (!guildId || !cleanName || !response) {
+    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+(ingilis+herfleri)+ve+cavab+yazilmalidir`);
+  }
+
+  if (['ping', 'serverinfo', 'help'].includes(cleanName)) {
+    return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&err=Bu+ad+sistem+emri+ucun+ayrilib`);
+  }
+
+  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
+  let config = await GuildConfig.findOne({ guildId });
+  if (!config) {
+    config = new GuildConfig({ guildId });
+  }
+
+  const existingIdx = config.customCommands.findIndex((c) => c.name === cleanName);
+  if (existingIdx >= 0) {
+    config.customCommands[existingIdx] = { name: cleanName, description, response };
+  } else {
+    config.customCommands.push({ name: cleanName, description, response });
+  }
+
+  await config.save();
+  await syncGuildSlashCommands(guildId);
+  res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
+});
+
+// Xüsusi Slash (/) əmrini sil
+app.post('/commands/delete', async (req, res) => {
+  if (!req.session.user) return res.redirect('/login');
+
+  const { guildId, name } = req.body;
+  const hasPermission = (req.session.guilds || []).some((g) => g.id === guildId);
+  if (!hasPermission) return res.status(403).send('İcazə yoxdur.');
+
+  const config = await GuildConfig.findOne({ guildId });
+  if (config && Array.isArray(config.customCommands)) {
+    config.customCommands = config.customCommands.filter((c) => c.name !== name);
+    await config.save();
+    await syncGuildSlashCommands(guildId);
+  }
+
+  res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
+});
+
+// Ümumi ayarları və sistem əmrlərini yadda saxla
 app.post('/save-settings', async (req, res) => {
   if (!req.session.user) return res.redirect('/login');
 
@@ -254,19 +438,11 @@ app.post('/save-settings', async (req, res) => {
 
   const autoReplyEnabled = req.body.autoReplyEnabled !== undefined
     ? req.body.autoReplyEnabled === 'on'
-    : Boolean(current?.autoReplyEnabled);
+    : (current?.autoReplyEnabled !== undefined ? current.autoReplyEnabled : true);
 
   const logsEnabled = req.body.logsEnabled !== undefined
     ? req.body.logsEnabled === 'on'
     : (current?.logsEnabled !== undefined ? current.logsEnabled : true);
-
-  const autoReplyTrigger = req.body.autoReplyTrigger !== undefined
-    ? req.body.autoReplyTrigger.trim().slice(0, 100)
-    : (current?.autoReplyTrigger || 'salam');
-
-  const autoReplyResponse = req.body.autoReplyResponse !== undefined
-    ? req.body.autoReplyResponse.trim().slice(0, 500)
-    : (current?.autoReplyResponse || 'Salam! VexoriaMC botuna xoş gəlmisən.');
 
   let disabledCommands = current?.disabledCommands || [];
   if (req.body.commandForm === '1') {
@@ -284,15 +460,13 @@ app.post('/save-settings', async (req, res) => {
       prefix,
       welcomeEnabled,
       autoReplyEnabled,
-      autoReplyTrigger,
-      autoReplyResponse,
       logsEnabled,
       disabledCommands
     },
     { upsert: true, new: true }
   );
 
-  addLog('PANEL', `Server (${guildId}) üçün ayarlar yeniləndi (${tab}).`);
+  addLog('PANEL', `Server (${guildId}) üçün ayarlar yeniləndi.`);
   res.redirect(`/?tab=${encodeURIComponent(tab)}&guild=${encodeURIComponent(guildId)}&saved=1`);
 });
 
@@ -347,7 +521,7 @@ app.get('/callback', async (req, res) => {
   }
 });
 
-// Köhnə /manage/:guildId marşrutunu yeni panelə yönləndir
+// Köhnə /manage/:guildId yönləndirməsi
 app.get('/manage/:guildId', (req, res) => {
   res.redirect(`/?tab=settings&guild=${encodeURIComponent(req.params.guildId)}`);
 });
