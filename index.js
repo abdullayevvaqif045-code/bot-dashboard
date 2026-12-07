@@ -9,7 +9,8 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
-  PermissionsBitField
+  PermissionsBitField,
+  ApplicationCommandOptionType
 } = require('discord.js');
 const express = require('express');
 const session = require('express-session');
@@ -75,7 +76,8 @@ const guildConfigSchema = new mongoose.Schema({
       {
         name: { type: String, required: true },
         description: { type: String, default: 'Xüsusi əmr' },
-        response: { type: String, required: true },
+        actionType: { type: String, default: 'reply' }, // reply | clear | kick | ban | mute | slowmode
+        response: { type: String, default: '' },
         adminOnly: { type: Boolean, default: false }
       }
     ],
@@ -754,13 +756,42 @@ const baseSlashCommands = [
     .addUserOption((opt) => opt.setName('uzv').setDescription('Əlavə ediləcək üzv').setRequired(true))
 ].map((cmd) => cmd.toJSON());
 
+function buildCustomCommandJson(c) {
+  const builder = new SlashCommandBuilder()
+    .setName(c.name)
+    .setDescription((c.description || 'Xüsusi əmr').slice(0, 100));
+
+  if (c.adminOnly || ['clear', 'kick', 'ban', 'mute', 'slowmode'].includes(c.actionType)) {
+    builder.setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator);
+  }
+
+  if (c.actionType === 'clear') {
+    builder.addIntegerOption((opt) =>
+      opt.setName('say').setDescription('Silinəcək mesaj sayı (1-100)').setRequired(true).setMinValue(1).setMaxValue(100)
+    );
+  } else if (c.actionType === 'kick' || c.actionType === 'ban') {
+    builder.addUserOption((opt) => opt.setName('uzv').setDescription('Hədəf üzv').setRequired(true));
+    builder.addStringOption((opt) => opt.setName('sebeb').setDescription('Səbəb').setRequired(false));
+  } else if (c.actionType === 'mute') {
+    builder.addUserOption((opt) => opt.setName('uzv').setDescription('Hədəf üzv').setRequired(true));
+    builder.addIntegerOption((opt) => opt.setName('deqiqe').setDescription('Müddət (dəqiqə)').setRequired(true).setMinValue(1).setMaxValue(1440));
+    builder.addStringOption((opt) => opt.setName('sebeb').setDescription('Səbəb').setRequired(false));
+  } else if (c.actionType === 'slowmode') {
+    builder.addIntegerOption((opt) =>
+      opt.setName('saniye').setDescription('Slowmode saniyə (0-21600)').setRequired(true).setMinValue(0).setMaxValue(21600)
+    );
+  }
+
+  return builder.toJSON();
+}
+
 async function registerGlobalCommands() {
   if (!TOKEN || !CLIENT_ID) return;
   try {
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationCommands(CLIENT_ID), { body: baseSlashCommands });
     console.log('Əsas Slash (/) əmrləri qeydiyyatdan keçdi.');
-    addLog('INFO', 'Duyuru, Xüsusi Panel, Admin Əmrlər və digər funksiyalar yeniləndi.');
+    addLog('INFO', 'Paneldən moderasiya və xüsusi əmr yaratma aktivdir.');
   } catch (err) {
     console.error('Global slash xətası:', err.message);
     addLog('ERROR', `Global slash xətası: ${err.message}`);
@@ -771,19 +802,11 @@ async function syncGuildSlashCommands(guildId) {
   if (!TOKEN || !CLIENT_ID || !guildId) return;
   try {
     const config = await getConfigSafe(guildId);
-    const customList = (config?.customCommands || []).map((c) => {
-      const builder = new SlashCommandBuilder()
-        .setName(c.name)
-        .setDescription((c.description || 'Xüsusi əmr').slice(0, 100));
-      if (c.adminOnly) {
-        builder.setDefaultMemberPermissions(PermissionsBitField.Flags.Administrator);
-      }
-      return builder.toJSON();
-    });
+    const customList = (config?.customCommands || []).map(buildCustomCommandJson);
 
     const rest = new REST({ version: '10' }).setToken(TOKEN);
     await rest.put(Routes.applicationGuildCommands(CLIENT_ID, guildId), { body: customList });
-    addLog('CMD', `Server (${guildId}) üçün ${customList.length} xüsusi /əmr yeniləndi.`);
+    addLog('CMD', `Server (${guildId}) üçün ${customList.length} panel əmri sinxronlaşdı.`);
   } catch (err) {
     console.error('Guild slash sinxronizasiya xətası:', err.message);
   }
@@ -887,7 +910,6 @@ client.on('interactionCreate', async (interaction) => {
   if (interaction.isButton()) {
     const id = interaction.customId;
 
-    // Xüsusi Panel Düyməsi
     if (id.startsWith('cpanel_')) {
       const panelId = id.replace('cpanel_', '');
       const cfg = interaction.guild ? await getConfigSafe(interaction.guild.id) : null;
@@ -898,7 +920,6 @@ client.on('interactionCreate', async (interaction) => {
       });
     }
 
-    // 4 Ayrı Ticket Düyməsi
     if (id.startsWith('open_ticket_')) {
       const typeKey = id.replace('open_ticket_', '');
       const tInfo = TICKET_TYPES[typeKey] || TICKET_TYPES.destek;
@@ -981,7 +1002,6 @@ client.on('interactionCreate', async (interaction) => {
       return;
     }
 
-    // Səs Paneli Düymələri
     if (id.startsWith('vp_')) {
       const [, action, targetVoiceId] = id.split('_');
       const vch = interaction.guild?.channels?.cache?.get(targetVoiceId);
@@ -1048,17 +1068,64 @@ client.on('interactionCreate', async (interaction) => {
   const { commandName, guild } = interaction;
   const config = guild ? await getConfigSafe(guild.id) : null;
 
-  // Xüsusi slash əmrləri (adminOnly yoxlaması ilə)
+  // Paneldən yaradılmış Xüsusi & Moderasiya `/` əmrləri
   if (config && Array.isArray(config.customCommands)) {
     const customCmd = config.customCommands.find((c) => c.name === commandName);
     if (customCmd) {
-      if (customCmd.adminOnly && !isAdminMember(interaction)) {
+      const needsMod = customCmd.adminOnly || ['clear', 'kick', 'ban', 'mute', 'slowmode'].includes(customCmd.actionType);
+      if (needsMod && !isAdminMember(interaction)) {
         return interaction.reply({
           content: '⛔ Bu əmri yalnız yönəticilər (Admin) işlədə bilər!',
           ephemeral: true
         });
       }
-      await interaction.reply(customCmd.response);
+
+      if (customCmd.actionType === 'clear') {
+        const say = interaction.options.getInteger('say') || 10;
+        const deleted = await interaction.channel?.bulkDelete(say, true).catch(() => null);
+        addLog('MOD', `[/${customCmd.name}] ${interaction.user.tag} ${deleted?.size || 0} mesaj sildi.`);
+        return interaction.reply({ content: `🧹 **${deleted?.size || 0}** mesaj silindi.`, ephemeral: true });
+      }
+
+      if (customCmd.actionType === 'kick') {
+        const target = interaction.options.getUser('uzv');
+        const reason = interaction.options.getString('sebeb') || customCmd.response || 'Səbəb göstərilməyib';
+        const member = await guild?.members.fetch(target.id).catch(() => null);
+        if (!member || !member.kickable) return interaction.reply({ content: 'Bu üzvü kick etmək mümkün deyil.', ephemeral: true });
+        await member.kick(reason);
+        addLog('MOD', `[/${customCmd.name}] ${target.tag} kick edildi.`);
+        return interaction.reply(`👢 **${target.tag}** serverdən çıxarıldı. Səbəb: *${reason}*`);
+      }
+
+      if (customCmd.actionType === 'ban') {
+        const target = interaction.options.getUser('uzv');
+        const reason = interaction.options.getString('sebeb') || customCmd.response || 'Səbəb göstərilməyib';
+        const member = await guild?.members.fetch(target.id).catch(() => null);
+        if (member && !member.bannable) return interaction.reply({ content: 'Bu üzvü banlamaq mümkün deyil.', ephemeral: true });
+        await guild?.members.ban(target.id, { reason });
+        addLog('MOD', `[/${customCmd.name}] ${target.tag} banlandı.`);
+        return interaction.reply(`🔨 **${target.tag}** serverdən banlandı. Səbəb: *${reason}*`);
+      }
+
+      if (customCmd.actionType === 'mute') {
+        const target = interaction.options.getUser('uzv');
+        const deqiqe = interaction.options.getInteger('deqiqe') || 10;
+        const reason = interaction.options.getString('sebeb') || customCmd.response || 'Səbəb göstərilməyib';
+        const member = await guild?.members.fetch(target.id).catch(() => null);
+        if (!member || !member.moderatable) return interaction.reply({ content: 'Bu üzvə mute tətbiq etmək mümkün deyil.', ephemeral: true });
+        await member.timeout(deqiqe * 60 * 1000, reason);
+        addLog('MOD', `[/${customCmd.name}] ${target.tag} ${deqiqe} dəq mute edildi.`);
+        return interaction.reply(`🔇 **${target.tag}** **${deqiqe} dəqiqə** mute edildi. Səbəb: *${reason}*`);
+      }
+
+      if (customCmd.actionType === 'slowmode') {
+        const saniye = interaction.options.getInteger('saniye') ?? 0;
+        await interaction.channel?.setRateLimitPerUser(saniye).catch(() => {});
+        addLog('MOD', `[/${customCmd.name}] Slowmode ${saniye}s edildi.`);
+        return interaction.reply(`🐢 Kanal slowmode **${saniye} saniyə** olaraq təyin edildi.`);
+      }
+
+      await interaction.reply(customCmd.response || '✅ Əmr icra edildi.');
       return;
     }
   }
@@ -1156,7 +1223,7 @@ client.on('interactionCreate', async (interaction) => {
   } else if (commandName === 'help') {
     await interaction.reply(
       '**VexoriaMC Sistem Əmrləri:**\n' +
-      '• **Duyuru & Moderasiya:** `/duyuru`, `/clear`, `/kick`, `/ban`, `/mute`\n' +
+      '• **Duyuru & Moderasiya:** `/duyuru`, `/clear`, `/kick`, `/ban`, `/mute` (+ Paneldən yaratdığın bütün əmrlər)\n' +
       '• **AI & Oyunlar:** `/ai`, `/oyun`, `/owo`, `/sayisayma`, `/sozoyunu`\n' +
       '• **Panellər:** `/ticket-panel`, `/ticket-bagla`, `/otaq-panel`, `/ses-panel`, `/ses-at`, `/ses-ekle`\n' +
       '• **Digər:** `/rank`, `/top`, `/ping`, `/serverinfo`'
@@ -1572,24 +1639,26 @@ app.post('/autoreply/delete', async (req, res) => {
   }
 });
 
-// Xüsusi Slash Əmr Əlavə / Sil (adminOnly dəstəyi ilə)
+// Xüsusi & Moderasiya Slash Əmr Əlavə / Sil
 app.post('/commands/add', async (req, res) => {
   try {
     if (!req.session.user) return res.redirect('/login');
     const guildId = req.body.guildId;
     const cleanName = (req.body.name || '').trim().toLowerCase().replace(/^\/+/, '').replace(/[^a-z0-9_-]/g, '').slice(0, 32);
-    const description = (req.body.description || 'Xüsusi əmr').trim().slice(0, 100);
+    const description = (req.body.description || 'Xüsusi / moderasiya əmri').trim().slice(0, 100);
+    const actionType = req.body.actionType || 'reply';
     const response = (req.body.response || '').trim().slice(0, 1500);
     const adminOnly = req.body.adminOnly === 'on';
 
-    if (!guildId || !cleanName || !response) {
-      return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Bos+sahe`);
+    if (!guildId || !cleanName || (actionType === 'reply' && !response)) {
+      return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+ve+mezmun+lazimdir`);
     }
     const config = await getConfigSafe(guildId);
     const list = [...(config.customCommands || [])];
+    const newObj = { name: cleanName, description, actionType, response, adminOnly };
     const idx = list.findIndex((c) => c.name === cleanName);
-    if (idx >= 0) list[idx] = { name: cleanName, description, response, adminOnly };
-    else list.push({ name: cleanName, description, response, adminOnly });
+    if (idx >= 0) list[idx] = newObj;
+    else list.push(newObj);
     await setConfigSafe(guildId, { ...config, customCommands: list });
     syncGuildSlashCommands(guildId).catch(() => {});
     return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
