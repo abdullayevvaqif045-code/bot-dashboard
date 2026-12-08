@@ -592,3 +592,57 @@
     }
   })();
 </script>
+<script>
+  (function upgradeCommandBuilderUI() {
+    const cmdForm = document.querySelector('form[action="/commands/add"]');
+    if (!cmdForm) return;
+
+    const guildInput = cmdForm.querySelector('input[name="guildId"]');
+    const guildId = guildInput ? guildInput.value : '';
+
+    cmdForm.action = '/commands/add-universal';
+    cmdForm.innerHTML = `
+      <input type="hidden" name="guildId" value="${guildId}" />
+
+      <label for="uName">1. Əmr Adı (məs: ask, sil, adminver, xeberdarliq)</label>
+      <input type="text" id="uName" name="name" placeholder="ask" required />
+
+      <label for="uDesc">2. Əmrin Təsviri (Discord-da görünən izah)</label>
+      <input type="text" id="uDesc" name="description" placeholder="Oyunçulara random sual verir" />
+
+      <label for="uParams">3. Əmrin Parametrləri / Inputları (İstəyə görə — vergüllə ayır)</label>
+      <input type="text" id="uParams" name="optionsSpec" placeholder="Məs: say:number  və ya  uzv:user, sebeb:text  (Boş qoysan parametrsiz olar)" />
+      <div style="font-size: 12px; color: #9aa5b8; margin-top: 4px;">
+        Tiplər: <code>text</code> (mətn), <code>number</code> (rəqəm), <code>user</code> (üzv), <code>channel</code> (kanal), <code>role</code> (rol). Məsələn <code>/clear say:10</code> üçün <code>say:number</code> yaz.
+      </div>
+
+      <label for="uAction">4. Əmr İşləyəndə Nə Etsin?</label>
+      <select id="uAction" name="actionType">
+        <option value="dyn_random">🎲 Random Siyahıdan Seç (Hər sətirə 1 sual/cavab — məs: /ask)</option>
+        <option value="dyn_reply">💬 Şablon Cavab Göndər ({user}, {uzv}, {say}, {sual} dəstəyi)</option>
+        <option value="dyn_clear">🧹 Mesaj Sil (Parametrdəki rəqəm qədər mesajı silir)</option>
+        <option value="dyn_addrole">🛡️ Rol Ver (Parametrdəki üzvə altdakı Rol ID/Adını verir)</option>
+        <option value="dyn_removerole">🗑️ Rol Al (Parametrdəki üzvdən altdakı Rol ID/Adını alır)</option>
+        <option value="dyn_mute">🔇 Mute / Timeout (uzv:user, deqiqe:number, sebeb:text)</option>
+        <option value="dyn_kick">👢 Kick (uzv:user, sebeb:text)</option>
+        <option value="dyn_ban">🔨 Ban (uzv:user, sebeb:text)</option>
+      </select>
+
+      <label for="uExtra">5. Əlavə Hədəf (Rol ver/al seçilibsə Rol ID-si və ya Rol Adı)</label>
+      <input type="text" id="uExtra" name="extraData" placeholder="Məs: Admin və ya 123456789012345678" />
+
+      <label for="uResp">6. Məzmun / Random Suallar Siyahısı / Cavab Şablonu</label>
+      <textarea id="uResp" name="response" rows="5" placeholder="Random üçün hər sətirə 1 sual yaz:&#10;Minecraft-da ilk tapdığın nadir blok nə idi?&#10;Serverdə ən sevdiyin oyun rejimi hansıdır?"></textarea>
+
+      <div class="check-row">
+        <input type="checkbox" id="uAdmin" name="adminOnly" />
+        <label for="uAdmin" style="margin:0;">Bu əmri yalnız yönəticilər (Admin) işlədə bilsin</label>
+      </div>
+
+      <div style="margin-top: 14px;">
+        <button class="btn" type="submit">+ Əmri Yarat və Discord-a Göndər</button>
+      </div>
+    `;
+  })();
+</script>
+
