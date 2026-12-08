@@ -1844,3 +1844,260 @@ app.listen(PORT, () => {
     });
   }
 })();
+// ========================
+// SONA ƏLAVƏ: UNIVERSAL DİNAMİK SLASH KOMUT YARADICI (PARAMETRLƏR + RANDOM + İŞLƏR)
+// ========================
+(function attachUniversalCommandBuilder() {
+  // Parametr sətrini parse edir: "uzv:user, say:number, sebeb:text"
+  function parseCustomOptions(optionsSpec) {
+    if (!optionsSpec || typeof optionsSpec !== 'string') return [];
+    const parts = optionsSpec.split(',').map((s) => s.trim()).filter(Boolean);
+    const parsed = [];
+
+    for (const part of parts.slice(0, 6)) {
+      const [rawName, rawType] = part.split(':').map((x) => (x || '').trim().toLowerCase());
+      const cleanOptName = (rawName || '').replace(/[^a-z0-9_-]/g, '').slice(0, 25);
+      if (!cleanOptName) continue;
+
+      let optType = ApplicationCommandOptionType.String;
+      let desc = `${cleanOptName} daxil et`;
+
+      if (rawType === 'number' || rawType === 'reqem' || rawType === 'int') {
+        optType = ApplicationCommandOptionType.Integer;
+        desc = `${cleanOptName} (rəqəm)`;
+      } else if (rawType === 'user' || rawType === 'uzv') {
+        optType = ApplicationCommandOptionType.User;
+        desc = `${cleanOptName} (üzv seç)`;
+      } else if (rawType === 'channel' || rawType === 'kanal') {
+        optType = ApplicationCommandOptionType.Channel;
+        desc = `${cleanOptName} (kanal seç)`;
+      } else if (rawType === 'role' || rawType === 'rol') {
+        optType = ApplicationCommandOptionType.Role;
+        desc = `${cleanOptName} (rol seç)`;
+      }
+
+      parsed.push({
+        name: cleanOptName,
+        description: desc,
+        type: optType,
+        required: true
+      });
+    }
+    return parsed;
+  }
+
+  // Mövcud buildCustomCommandJson funksiyasını genişləndiririk
+  if (typeof buildCustomCommandJson === 'function') {
+    const prevBuilder = buildCustomCommandJson;
+    buildCustomCommandJson = function (c) {
+      if (c && c.actionType && c.actionType.startsWith('dyn_')) {
+        const dynOptions = parseCustomOptions(c.optionsSpec || '');
+        const cmdJson = {
+          name: c.name,
+          description: (c.description || 'Xüsusi əmr').slice(0, 100),
+          options: dynOptions
+        };
+        if (c.adminOnly) {
+          cmdJson.default_member_permissions = PermissionsBitField.Flags.Administrator.toString();
+        }
+        return cmdJson;
+      }
+      return prevBuilder(c);
+    };
+  }
+
+  // Paneldən universal əmr əlavə etmək üçün route
+  if (typeof app !== 'undefined' && app) {
+    app.post('/commands/add-universal', async (req, res) => {
+      try {
+        if (!req.session?.user) return res.redirect('/login');
+        const guildId = req.body.guildId;
+        const cleanName = (req.body.name || '')
+          .trim()
+          .toLowerCase()
+          .replace(/^\/+/, '')
+          .replace(/[^a-z0-9_-]/g, '')
+          .slice(0, 32);
+
+        const description = (req.body.description || 'Xüsusi əmr').trim().slice(0, 100);
+        const actionType = req.body.actionType || 'dyn_reply';
+        const optionsSpec = (req.body.optionsSpec || '').trim().slice(0, 250);
+        const response = (req.body.response || '').trim().slice(0, 2000);
+        const extraData = (req.body.extraData || '').trim().slice(0, 200);
+        const adminOnly = req.body.adminOnly === 'on';
+
+        if (!guildId || !cleanName) {
+          return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId || '')}&err=Emr+adi+bos+ola+bilmez`);
+        }
+
+        const config = await getConfigSafe(guildId);
+        const list = [...(config.customCommands || [])];
+        const cmdObj = {
+          name: cleanName,
+          description,
+          actionType,
+          optionsSpec,
+          response,
+          extraData,
+          adminOnly
+        };
+
+        const idx = list.findIndex((c) => c.name === cleanName);
+        if (idx >= 0) list[idx] = cmdObj;
+        else list.push(cmdObj);
+
+        await setConfigSafe(guildId, { ...config, customCommands: list });
+        if (typeof syncGuildSlashCommands === 'function') {
+          syncGuildSlashCommands(guildId).catch(() => {});
+        }
+        return res.redirect(`/?tab=commands&guild=${encodeURIComponent(guildId)}&saved=1`);
+      } catch (err) {
+        return res.redirect(`/?tab=commands&guild=${encodeURIComponent(req.body.guildId || '')}&err=Xeta`);
+      }
+    });
+  }
+
+  // Dinamik əmrlərin icrası
+  if (typeof client !== 'undefined' && client) {
+    client.on('interactionCreate', async (interaction) => {
+      if (!interaction.isChatInputCommand() || !interaction.guild) return;
+      if (typeof getConfigSafe !== 'function') return;
+
+      const config = await getConfigSafe(interaction.guild.id);
+      const customCmd = (config?.customCommands || []).find(
+        (c) => c.name === interaction.commandName && c.actionType && c.actionType.startsWith('dyn_')
+      );
+      if (!customCmd) return;
+
+      if (customCmd.adminOnly) {
+        const isAdm =
+          interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator) ||
+          interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild);
+        if (!isAdm) {
+          return interaction.reply({
+            content: '⛔ Bu əmri yalnız yönəticilər (Admin) işlədə bilər!',
+            ephemeral: true
+          });
+        }
+      }
+
+      // İstifadəçinin daxil etdiyi bütün parametrləri toplayırıq
+      const values = {};
+      let firstUser = null;
+      let firstNumber = null;
+      let firstString = '';
+
+      for (const opt of interaction.options.data) {
+        if (opt.user) {
+          values[opt.name] = `<@${opt.user.id}>`;
+          if (!firstUser) firstUser = opt.user;
+        } else if (typeof opt.value === 'number') {
+          values[opt.name] = String(opt.value);
+          if (firstNumber === null) firstNumber = opt.value;
+        } else if (opt.channel) {
+          values[opt.name] = `<#${opt.channel.id}>`;
+        } else if (opt.role) {
+          values[opt.name] = `<@&${opt.role.id}>`;
+        } else if (opt.value !== undefined) {
+          values[opt.name] = String(opt.value);
+          if (!firstString) firstString = String(opt.value);
+        }
+      }
+
+      function fillTemplate(text) {
+        let out = (text || '')
+          .replace(/\{user\}/gi, `<@${interaction.user.id}>`)
+          .replace(/\{username\}/gi, interaction.user.username)
+          .replace(/\{server\}/gi, interaction.guild.name);
+        for (const [k, v] of Object.entries(values)) {
+          out = out.replace(new RegExp(`\\{${k}\\}`, 'gi'), v);
+        }
+        return out;
+      }
+
+      const mode = customCmd.actionType;
+
+      // 1. Random siyahıdan seçim (məs: /ask)
+      if (mode === 'dyn_random') {
+        const lines = (customCmd.response || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (!lines.length) {
+          return interaction.reply({ content: '⚠️ Siyahıda heç bir sətir yoxdur.', ephemeral: true });
+        }
+        const picked = fillTemplate(lines[Math.floor(Math.random() * lines.length)]);
+        const embed = new EmbedBuilder()
+          .setColor(0xf59e0b)
+          .setTitle(`🎲 ${customCmd.description || customCmd.name}`)
+          .setDescription(picked)
+          .setFooter({ text: `İstifadə etdi: ${interaction.user.username}` });
+        return interaction.reply({ embeds: [embed] });
+      }
+
+      // 2. Mesaj silmə (clear)
+      if (mode === 'dyn_clear') {
+        const count = Math.max(1, Math.min(100, firstNumber || 10));
+        const deleted = await interaction.channel?.bulkDelete(count, true).catch(() => null);
+        return interaction.reply({
+          content: fillTemplate(customCmd.response || `🧹 **${deleted?.size || 0}** mesaj silindi.`),
+          ephemeral: true
+        });
+      }
+
+      // 3. Rol vermə / alma
+      if (mode === 'dyn_addrole' || mode === 'dyn_removerole') {
+        if (!firstUser) {
+          return interaction.reply({ content: '⚠️ Bu əmr üçün `uzv:user` parametri lazımdır.', ephemeral: true });
+        }
+        const member = await interaction.guild.members.fetch(firstUser.id).catch(() => null);
+        const roleQuery = (customCmd.extraData || customCmd.response || '').trim();
+        const role =
+          interaction.guild.roles.cache.get(roleQuery) ||
+          interaction.guild.roles.cache.find((r) => r.name.toLowerCase() === roleQuery.toLowerCase());
+
+        if (!member || !role) {
+          return interaction.reply({ content: '⚠️ Üzv və ya Rol tapılmadı (Rol ID/Adını yoxla).', ephemeral: true });
+        }
+        if (mode === 'dyn_addrole') {
+          await member.roles.add(role).catch(() => {});
+          return interaction.reply(`🛡️ **${firstUser.tag}** üzvünə **${role.name}** rolu verildi!`);
+        } else {
+          await member.roles.remove(role).catch(() => {});
+          return interaction.reply(`🗑️ **${firstUser.tag}** üzvündən **${role.name}** rolu alındı!`);
+        }
+      }
+
+      // 4. Kick / Ban / Mute
+      if (mode === 'dyn_kick' || mode === 'dyn_ban' || mode === 'dyn_mute') {
+        if (!firstUser) {
+          return interaction.reply({ content: '⚠️ Bu əmr üçün `uzv:user` parametri lazımdır.', ephemeral: true });
+        }
+        const member = await interaction.guild.members.fetch(firstUser.id).catch(() => null);
+        const reason = firstString || customCmd.response || 'Səbəb göstərilməyib';
+
+        if (mode === 'dyn_kick') {
+          if (!member || !member.kickable) return interaction.reply({ content: 'Kick edilə bilmədi.', ephemeral: true });
+          await member.kick(reason);
+          return interaction.reply(`👢 **${firstUser.tag}** kick edildi. Səbəb: *${reason}*`);
+        }
+        if (mode === 'dyn_ban') {
+          if (member && !member.bannable) return interaction.reply({ content: 'Ban edilə bilmədi.', ephemeral: true });
+          await interaction.guild.members.ban(firstUser.id, { reason });
+          return interaction.reply(`🔨 **${firstUser.tag}** banlandı. Səbəb: *${reason}*`);
+        }
+        if (mode === 'dyn_mute') {
+          const mins = Math.max(1, Math.min(1440, firstNumber || 10));
+          if (!member || !member.moderatable) return interaction.reply({ content: 'Mute edilə bilmədi.', ephemeral: true });
+          await member.timeout(mins * 60 * 1000, reason);
+          return interaction.reply(`🔇 **${firstUser.tag}** **${mins} dəqiqə** mute edildi. Səbəb: *${reason}*`);
+        }
+      }
+
+      // 5. Sadə / Şablon cavab (dyn_reply)
+      const finalReply = fillTemplate(customCmd.response || '✅ Əmr icra edildi.');
+      return interaction.reply(finalReply);
+    });
+  }
+})();
+          
