@@ -644,3 +644,83 @@
       </div>
     `;
   })();
+<script>
+(function () {
+  var sb = document.querySelector('.sidebar');
+  var main = document.querySelector('.main');
+  if (!sb || !main) return;
+
+  var qs = new URLSearchParams(window.location.search);
+  var tab = qs.get('tab') || 'overview';
+
+  if (!sb.querySelector('a[href*="tab=mclive"]')) {
+    var btn = document.createElement('a');
+    btn.className = 'nav-item' + (tab === 'mclive' ? ' active' : '');
+    btn.href = '/?tab=mclive';
+    btn.textContent = '🖥️ Canlı Oyun & Konsol';
+    sb.appendChild(btn);
+  }
+
+  if (tab !== 'mclive') return;
+
+  main.innerHTML =
+    '<div class="panel-card">' +
+      '<h3>🖥️ VexoriaMC-Bot-1 — Canlı Oyun & Konsol</h3>' +
+      '<div id="mcInfo" style="margin-bottom:10px;color:#9aa5b8;">Yüklənir...</div>' +
+      '<div id="mcLog" class="log-box" style="height:320px;max-height:320px;background:#07090d;"></div>' +
+      '<form id="mcForm" style="display:flex;gap:10px;margin-top:12px;">' +
+        '<input type="text" id="mcCmd" placeholder="Əmr və ya mesaj yaz (məs: /login 123456, /spawn)..." />' +
+        '<button type="submit" class="btn">Göndər</button>' +
+      '</form>' +
+      '<div id="mcErr" style="color:#fca5a5;font-size:13px;margin-top:8px;"></div>' +
+    '</div>';
+
+  var infoEl = document.getElementById('mcInfo');
+  var logEl = document.getElementById('mcLog');
+  var formEl = document.getElementById('mcForm');
+  var cmdEl = document.getElementById('mcCmd');
+  var errEl = document.getElementById('mcErr');
+
+  formEl.addEventListener('submit', function (e) {
+    e.preventDefault();
+    errEl.textContent = '';
+    var v = cmdEl.value.trim();
+    if (!v) return;
+    cmdEl.value = '';
+    fetch('/api/mc-console/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: v })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) errEl.textContent = d.error || 'Xəta';
+        loadMc();
+      })
+      .catch(function () { errEl.textContent = 'Sorğu xətası'; });
+  });
+
+  function loadMc() {
+    fetch('/api/mc-live')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        infoEl.textContent =
+          d.username + ' | ' + d.host + ':' + d.port +
+          ' | Status: ' + d.status +
+          ' | ❤️ ' + d.health + ' 🍖 ' + d.food +
+          ' | Pos: ' + d.pos.x + ', ' + d.pos.y + ', ' + d.pos.z;
+
+        if (Array.isArray(d.lines)) {
+          logEl.innerHTML = d.lines.map(function (x) {
+            return '<div class="log-line">[' + x.time + '] <b>' + x.tag + '</b>: ' + x.text + '</div>';
+          }).join('');
+        }
+      })
+      .catch(function () {});
+  }
+
+  loadMc();
+  setInterval(loadMc, 1500);
+})();
+</script>
+
