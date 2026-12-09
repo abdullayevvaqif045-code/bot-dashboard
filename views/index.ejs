@@ -718,46 +718,6 @@
         if (typeof c.chat === 'function') {
           c.chat(command);
         } else {
-          c.write('chat_message', { message: command });
-        }
-        pushMcLine('KONSOL >', command);
-        return res.json({ ok: true });
-      } catch (err) {
-        return res.status(500).json({ ok: false, error: err.message });
-      }
-    });
-
-    // Paneldən botu serverdən çıxarmaq
-    app.post('/api/mc-console/disconnect', (req, res) => {
-      if (!req.session?.user) return res.status(401).json({ ok: false });
-      if (mcLiveState.activeClient) {
-        try { mcLiveState.activeClient.end('Dashboard konsoldan dayandırıldı'); } catch (_) {}
-      }
-      mcLiveState.connected = false;
-      mcLiveState.status = 'Konsoldan dayandırıldı';
-      pushMcLine('SİSTEM', 'Bot konsol düyməsi ilə serverdən çıxarıldı.');
-      return res.json({ ok: true });
-    });
-  }
-})();
-<script>
-  (function initMcLiveTab() {
-    const sidebar = document.querySelector('.sidebar');
-    const main = document.querySelector('.main');
-    if (!sidebar || !main) return;
-
-    const params = new URLSearchParams(window.location.search);
-    const activeTab = params.get('tab') || 'overview';
-    const guildQuery = params.get('guild') ? '&guild=' + encodeURIComponent(params.get('guild')) : '';
-
-    const link = document.createElement('a');
-    link.className = 'nav-item' + (activeTab === 'mclive' ? ' active' : '');
-    link.href = '/?tab=mclive' + guildQuery;
-    link.innerHTML = '<span>🖥️ Canlı Oyun & Konsol</span><span class="pill pill-ok">LIVE</span>';
-
-    const logsLink = sidebar.querySelector('a[href*="tab=logs"]');
-    if (logsLink) sidebar.insertBefore(link, logsLink);
-    else sidebar.appendChild(link);
 
 <script>
 (function () {
