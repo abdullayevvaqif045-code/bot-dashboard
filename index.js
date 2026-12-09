@@ -206,7 +206,9 @@ function isAdminMember(interaction) {
 // Yapay zeka asistanı (Google Gemini / AI Studio). Bot bir mesajda etiketlenince
 // (@VexoriaMc ...) devreye girer ve kullanıcının yazdığı dilde (Azerbaycanca,
 // Türkçe, vb.) yanıt verir. GEMINI_API_KEY ayarlı değilse sessizce devre dışı kalır.
-const { settings } = require('./store');
+const promptText = `${systemPrompt || 'Sən köməksevər AI asistansan.'}\n\nİstifadəçi: ${cleanPrompt}\nCavab (qısa və aydın):`;
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastError;
 
 const MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim();
 const KEY = (process.env.GEMINI_API_KEY || '').trim();
