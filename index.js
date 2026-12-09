@@ -202,31 +202,50 @@ function isAdminMember(interaction) {
   );
 }
 
+
 // ========================
 // AI MÜHƏRRİKİ (GEMINI + OPENAI)
 // ========================
 async function askGemini(cleanPrompt, systemPrompt) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-  const res = await axios.post(
-    url,
-    {
-      contents: [
+  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY təyin edilməyib');
+
+  const promptText = `${systemPrompt || 'Sən köməksevər AI asistansan.'}\n\nİstifadəçi: ${cleanPrompt}\nCavab (qısa və aydın):`;
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastError;
+
+  for (const model of models) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+      const res = await axios.post(
+        url,
         {
-          parts: [
+          contents: [
             {
-              text: `${systemPrompt || 'Sən köməksevər AI asistansan.'}\n\nİstifadəçi: ${cleanPrompt}\nCavab (qısa və aydın):`
+              role: 'user',
+              parts: [{ text: promptText }]
             }
-          ]
-        }
-      ]
-    },
-    { timeout: 10000 }
-  );
-  const reply = res.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  return reply ? reply.trim().slice(0, 1800) : null;
+          ],
+          generationConfig: {
+            maxOutputTokens: 600,
+            temperature: 0.7
+          }
+        },
+        { timeout: 12000 }
+      );
+      const parts = res.data?.candidates?.[0]?.content?.parts || [];
+      const reply = parts.map((p) => p.text || '').join('').trim();
+      if (reply) return reply.slice(0, 1800);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Gemini cavab qaytarmadı');
 }
 
 async function askOpenAI(cleanPrompt, systemPrompt) {
+  if (!OPENAI_API_KEY) throw new Error('OPENAI_API_KEY təyin edilməyib');
+
   const res = await axios.post(
     'https://api.openai.com/v1/chat/completions',
     {
@@ -235,14 +254,15 @@ async function askOpenAI(cleanPrompt, systemPrompt) {
         { role: 'system', content: systemPrompt || 'Sən köməksevər AI asistansan.' },
         { role: 'user', content: cleanPrompt }
       ],
-      max_tokens: 500
+      max_tokens: 500,
+      temperature: 0.7
     },
     {
       headers: {
         Authorization: `Bearer ${OPENAI_API_KEY}`,
         'Content-Type': 'application/json'
       },
-      timeout: 10000
+      timeout: 12000
     }
   );
   const reply = res.data?.choices?.[0]?.message?.content;
@@ -258,7 +278,8 @@ async function generateAIReply(userPrompt, systemPrompt) {
       const gemReply = await askGemini(cleanPrompt, systemPrompt);
       if (gemReply) return gemReply;
     } catch (err) {
-      addLog('ERROR', `Gemini xətası: ${err.message}`);
+      const detail = err.response?.data?.error?.message || err.message;
+      addLog('ERROR', `Gemini xətası: ${detail}`);
     }
   }
 
@@ -267,11 +288,16 @@ async function generateAIReply(userPrompt, systemPrompt) {
       const oaiReply = await askOpenAI(cleanPrompt, systemPrompt);
       if (oaiReply) return oaiReply;
     } catch (err) {
-      addLog('ERROR', `OpenAI xətası: ${err.message}`);
+      const detail = err.response?.data?.error?.message || err.message;
+      addLog('ERROR', `OpenAI xətası: ${detail}`);
     }
   }
 
-  return `AI cavabı: "${cleanPrompt}" barədə sualını aldım! Tam AI üçün Render-də \`GEMINI_API_KEY\` və ya \`OPENAI_API_KEY\` əlavə et.`;
+  if (!GEMINI_API_KEY && !OPENAI_API_KEY) {
+    return '⚠️ AI açarı tapılmadı. Render-də `GEMINI_API_KEY` və ya `OPENAI_API_KEY` əlavə et.';
+  }
+
+  return '⚠️ AI xidmətinə qoşularkən xəta baş verdi. Zəhmət olmasa biraz sonra yenidən yoxla.';
 }
 
 // ========================
