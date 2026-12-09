@@ -2031,7 +2031,7 @@ app.listen(PORT, () => {
   }
 })();
           
-        }
+        
         if (typeof onStatusUpdate === 'function') {
           onStatusUpdate(`✅ **${BOT_USERNAME}** (\`${host}:${port}\`) serverə girdi, \`/login\` göndərdi və gözləyir!`);
         }
@@ -2261,87 +2261,6 @@ app.listen(PORT, () => {
       doLogin('login');
     });
 
-    bot.on('spawn', () => {
-      liveState.connected = true;
-      liveState.status = 'Online — Oyunda gözləyir';
-      logLine('SPAWN', 'Oyunda spawn oldu.');
-      doLogin('spawn');
-    });
-
-    bot.on('update_health', (p) => {
-      if (typeof p?.health === 'number') liveState.health = Math.round(p.health);
-      if (typeof p?.food === 'number') liveState.food = Math.round(p.food);
-    });
-
-    bot.on('position', (p) => {
-      if (p && typeof p.x === 'number') {
-        liveState.pos = { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) };
-      }
-    });
-
-    bot.on('chat', (p) => {
-      try {
-        const parsed = typeof p.message === 'string' ? JSON.parse(p.message) : p.message;
-        const txt = extractText(parsed);
-        if (txt) logLine('CHAT', txt);
-      } catch (_) {
-        if (p?.message) logLine('CHAT', String(p.message));
-      }
-    });
-
-    bot.on('player_chat', (p) => {
-      const txt = p?.unsignedContent || p?.plainMessage || p?.formattedMessage;
-      if (txt) logLine('CHAT', typeof txt === 'string' ? txt : extractText(txt));
-    });
-
-    bot.on('system_chat', (p) => {
-      if (p?.content) {
-        try {
-          const parsed = typeof p.content === 'string' ? JSON.parse(p.content) : p.content;
-          logLine('SERVER', extractText(parsed));
-        } catch (_) {
-          logLine('SERVER', String(p.content));
-        }
-      }
-    });
-
-    bot.on('kick_disconnect', (p) => {
-      liveState.connected = false;
-      liveState.status = 'Kick edildi';
-      logLine('KICK', extractText(p?.reason) || 'Serverdən atıldı');
-    });
-
-    bot.on('end', (reason) => {
-      liveState.connected = false;
-      liveState.status = `Bağlantı kəsildi (${reason || 'end'})`;
-      logLine('ÇIXIŞ', String(reason || 'end'));
-    });
-
-    bot.on('error', (err) => {
-      liveState.connected = false;
-      liveState.status = `Xəta: ${err.message}`;
-      logLine('XƏTA', err.message);
-    });
-  }
-
-  // Discord /qatil əmrini qeydiyyata alır və işlədir
-  const qatilCmd = new SlashCommandBuilder()
-    .setName('qatil')
-    .setDescription('VexoriaMC-Bot-1 ilə serverə girir, login edir və gözləyir')
-    .addStringOption((o) => o.setName('host').setDescription('Server IP').setRequired(false))
-    .addIntegerOption((o) => o.setName('port').setDescription('Port').setRequired(false).setMinValue(1).setMaxValue(65535))
-    .addStringOption((o) => o.setName('sifre').setDescription('/login şifrəsi').setRequired(false))
-    .toJSON();
-
-  if (typeof registerGlobalCommands === 'function') {
-    const prevReg = registerGlobalCommands;
-    registerGlobalCommands = async function () {
-      if (typeof baseSlashCommands !== 'undefined' && Array.isArray(baseSlashCommands)) {
-        if (!baseSlashCommands.some((c) => c.name === 'qatil')) {
-          baseSlashCommands.push(qatilCmd);
-        }
-      }
-      return prevReg();
 // ========================
 // /qatil + CANLI OYUN & KONSOL (SADƏ VƏ TƏHLÜKƏSİZ)
 // ========================
