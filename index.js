@@ -2031,3 +2031,179 @@ app.listen(PORT, () => {
   }
 })();
           
+// ========================
+// SONA ƏLAVƏ: /qatil — VexoriaMC-Bot-1 İLƏ SERVERƏ GİRİB LOGIN VƏ GÖZLƏMƏ
+// ========================
+(function attachMcKillerBotCommand() {
+  const mc = require('minecraft-protocol');
+
+  const mcSessions = new Map(); // key: `${guildId}:${host}:${port}` -> { client, username, status, startedAt }
+
+  const DEFAULT_MC_HOST = process.env.MC_BOT_HOST || 'play.vexoriamc.xyz';
+  const DEFAULT_MC_PORT = Number(process.env.MC_BOT_PORT) || 25565;
+  const DEFAULT_MC_PASSWORD = process.env.MC_BOT_PASSWORD || 'Vexoria123';
+  const BOT_USERNAME = 'VexoriaMC-Bot-1';
+
+  const qatilSlashCommand = new SlashCommandBuilder()
+    .setName('qatil')
+    .setDescription('VexoriaMC-Bot-1 adı ilə Minecraft serverinə girir, login edir və gözləyir')
+    .addStringOption((opt) =>
+      opt.setName('host').setDescription(`Server IP/Host (default: ${DEFAULT_MC_HOST})`).setRequired(false)
+    )
+    .addIntegerOption((opt) =>
+      opt.setName('port').setDescription(`Server Port (default: ${DEFAULT_MC_PORT})`).setRequired(false).setMinValue(1).setMaxValue(65535)
+    )
+    .addStringOption((opt) =>
+      opt.setName('sifre').setDescription('/login şifrəsi (boş buraxılsa default şifrə işlədilir)').setRequired(false)
+    );
+
+  // Mövcud global slash əmrlərinə /qatil əlavə edirik
+  if (typeof registerGlobalCommands === 'function') {
+    const prevRegisterGlobalCommands = registerGlobalCommands;
+    registerGlobalCommands = async function () {
+      if (typeof baseSlashCommands !== 'undefined' && Array.isArray(baseSlashCommands)) {
+        const exists = baseSlashCommands.some((c) => c.name === 'qatil');
+        if (!exists) {
+          baseSlashCommands.push(qatilSlashCommand.toJSON());
+        }
+      }
+      return prevRegisterGlobalCommands();
+    };
+  }
+
+  function connectAndLoginMcBot({ guildId, host, port, password, onStatusUpdate }) {
+    const sessionKey = `${guildId}:${host}:${port}`;
+
+    // Əgər eyni ünvanda köhnə sessiya varsa, əvvəl onu təmiz bağlayırıq
+    const oldSession = mcSessions.get(sessionKey);
+    if (oldSession?.client) {
+      try {
+        oldSession.client.removeAllListeners();
+        oldSession.client.end();
+      } catch (_) {}
+    }
+
+    const sessionState = {
+      client: null,
+      username: BOT_USERNAME,
+      host,
+      port,
+      status: 'Qoşulur...',
+      loggedIn: false,
+      startedAt: new Date().toLocaleTimeString('az-AZ', { hour12: false })
+    };
+    mcSessions.set(sessionKey, sessionState);
+
+    const mcClient = mc.createClient({
+      host,
+      port,
+      username: BOT_USERNAME,
+      auth: 'offline',
+      skipValidation: true
+    });
+
+    sessionState.client = mcClient;
+
+    function sendChatCommand(cmdText) {
+      try {
+        if (typeof mcClient.chat === 'function') {
+          mcClient.chat(cmdText);
+        } else {
+          mcClient.write('chat_message', { message: cmdText });
+        }
+      } catch (e) {
+        if (typeof addLog === 'function') {
+          addLog('MC-BOT', `Əmr göndərilə bilmədi (${cmdText}): ${e.message}`);
+        }
+      }
+    }
+
+    let loginSent = false;
+    function triggerLoginOnce(reason = 'spawn') {
+      if (loginSent) return;
+      loginSent = true;
+      setTimeout(() => {
+        sendChatCommand(`/login ${password}`);
+        sessionState.loggedIn = true;
+        sessionState.status = 'Login göndərildi — Gözləmədədir';
+        if (typeof addLog === 'function') {
+          addLog('MC-BOT', `[${BOT_USERNAME}] ${host}:${port} serverində (${reason}) /login icra etdi və gözləyir.`);
+        }
+        if (typeof onStatusUpdate === 'function') {
+          onStatusUpdate(`✅ **${BOT_USERNAME}** (\`${host}:${port}\`) serverə girdi, \`/login\` göndərdi və gözləyir!`);
+        }
+      }, 1500);
+    }
+
+    mcClient.on('login', () => {
+      sessionState.status = 'Serverə daxil oldu (Login edilir...)';
+      if (typeof addLog === 'function') {
+        addLog('MC-BOT', `[${BOT_USERNAME}] ${host}:${port} serverinə qoşuldu.`);
+      }
+      triggerLoginOnce('login');
+    });
+
+    mcClient.on('spawn', () => {
+      sessionState.status = 'Spawn oldu — Gözləmədədir';
+      triggerLoginOnce('spawn');
+    });
+
+    // Serverdən gələn mesajlarda register/login tələbi görsə, bir daha yoxlayır
+    mcClient.on('player_chat', (packet) => {
+      const msg = (packet?.unsignedContent || packet?.formattedMessage || '').toString().toLowerCase();
+      if (msg.includes('/register') && !sessionState.loggedIn) {
+        sendChatCommand(`/register ${password} ${password}`);
+        setTimeout(() => sendChatCommand(`/login ${password}`), 1000);
+      } else if (msg.includes('/login') && !sessionState.loggedIn) {
+        sendChatCommand(`/login ${password}`);
+      }
+    });
+
+    mcClient.on('error', (err) => {
+      sessionState.status = `Xəta: ${err.message}`;
+      if (typeof addLog === 'function') {
+        addLog('ERROR', `[${BOT_USERNAME}] MC qoşulma xətası (${host}:${port}): ${err.message}`);
+      }
+    });
+
+    mcClient.on('end', (reason) => {
+      sessionState.status = `Bağlantı kəsildi (${reason || 'end'})`;
+      if (typeof addLog === 'function') {
+        addLog('MC-BOT', `[${BOT_USERNAME}] ${host}:${port} bağlantısı sonlandı: ${reason || 'end'}`);
+      }
+    });
+
+    // Bağlantının canlı qalması üçün yüngül yoxlama (gözləmə rejimi)
+    const keepAliveTimer = setInterval(() => {
+      if (!mcSessions.has(sessionKey) || mcSessions.get(sessionKey).client !== mcClient) {
+        clearInterval(keepAliveTimer);
+      }
+    }, 30000);
+  }
+
+  if (typeof client !== 'undefined' && client) {
+    client.on('interactionCreate', async (interaction) => {
+      if (!interaction.isChatInputCommand()) return;
+      if (interaction.commandName !== 'qatil') return;
+
+      const host = (interaction.options.getString('host') || DEFAULT_MC_HOST).trim();
+      const port = interaction.options.getInteger('port') || DEFAULT_MC_PORT;
+      const password = (interaction.options.getString('sifre') || DEFAULT_MC_PASSWORD).trim();
+      const guildId = interaction.guildId || 'dm';
+
+      await interaction.reply({
+        content: `⏳ **${BOT_USERNAME}** adı ilə \`${host}:${port}\` serverinə qoşulur və \`/login\` edilir...`
+      });
+
+      connectAndLoginMcBot({
+        guildId,
+        host,
+        port,
+        password,
+        onStatusUpdate: async (statusText) => {
+          await interaction.editReply({ content: statusText }).catch(() => {});
+        }
+      });
+    });
+  }
+})();
