@@ -2031,103 +2031,6 @@ app.listen(PORT, () => {
   }
 })();
           
-// ========================
-// SONA ƏLAVƏ: /qatil — VexoriaMC-Bot-1 İLƏ SERVERƏ GİRİB LOGIN VƏ GÖZLƏMƏ
-// ========================
-(function attachMcKillerBotCommand() {
-  const mc = require('minecraft-protocol');
-
-  const mcSessions = new Map(); // key: `${guildId}:${host}:${port}` -> { client, username, status, startedAt }
-
-  const DEFAULT_MC_HOST = process.env.MC_BOT_HOST || 'play.vexoriamc.xyz';
-  const DEFAULT_MC_PORT = Number(process.env.MC_BOT_PORT) || 25565;
-  const DEFAULT_MC_PASSWORD = process.env.MC_BOT_PASSWORD || 'Vexoria123';
-  const BOT_USERNAME = 'VexoriaMC-Bot-1';
-
-  const qatilSlashCommand = new SlashCommandBuilder()
-    .setName('qatil')
-    .setDescription('VexoriaMC-Bot-1 adı ilə Minecraft serverinə girir, login edir və gözləyir')
-    .addStringOption((opt) =>
-      opt.setName('host').setDescription(`Server IP/Host (default: ${DEFAULT_MC_HOST})`).setRequired(false)
-    )
-    .addIntegerOption((opt) =>
-      opt.setName('port').setDescription(`Server Port (default: ${DEFAULT_MC_PORT})`).setRequired(false).setMinValue(1).setMaxValue(65535)
-    )
-    .addStringOption((opt) =>
-      opt.setName('sifre').setDescription('/login şifrəsi (boş buraxılsa default şifrə işlədilir)').setRequired(false)
-    );
-
-  // Mövcud global slash əmrlərinə /qatil əlavə edirik
-  if (typeof registerGlobalCommands === 'function') {
-    const prevRegisterGlobalCommands = registerGlobalCommands;
-    registerGlobalCommands = async function () {
-      if (typeof baseSlashCommands !== 'undefined' && Array.isArray(baseSlashCommands)) {
-        const exists = baseSlashCommands.some((c) => c.name === 'qatil');
-        if (!exists) {
-          baseSlashCommands.push(qatilSlashCommand.toJSON());
-        }
-      }
-      return prevRegisterGlobalCommands();
-    };
-  }
-
-  function connectAndLoginMcBot({ guildId, host, port, password, onStatusUpdate }) {
-    const sessionKey = `${guildId}:${host}:${port}`;
-
-    // Əgər eyni ünvanda köhnə sessiya varsa, əvvəl onu təmiz bağlayırıq
-    const oldSession = mcSessions.get(sessionKey);
-    if (oldSession?.client) {
-      try {
-        oldSession.client.removeAllListeners();
-        oldSession.client.end();
-      } catch (_) {}
-    }
-
-    const sessionState = {
-      client: null,
-      username: BOT_USERNAME,
-      host,
-      port,
-      status: 'Qoşulur...',
-      loggedIn: false,
-      startedAt: new Date().toLocaleTimeString('az-AZ', { hour12: false })
-    };
-    mcSessions.set(sessionKey, sessionState);
-
-    const mcClient = mc.createClient({
-      host,
-      port,
-      username: BOT_USERNAME,
-      auth: 'offline',
-      skipValidation: true
-    });
-
-    sessionState.client = mcClient;
-
-    function sendChatCommand(cmdText) {
-      try {
-        if (typeof mcClient.chat === 'function') {
-          mcClient.chat(cmdText);
-        } else {
-          mcClient.write('chat_message', { message: cmdText });
-        }
-      } catch (e) {
-        if (typeof addLog === 'function') {
-          addLog('MC-BOT', `Əmr göndərilə bilmədi (${cmdText}): ${e.message}`);
-        }
-      }
-    }
-
-    let loginSent = false;
-    function triggerLoginOnce(reason = 'spawn') {
-      if (loginSent) return;
-      loginSent = true;
-      setTimeout(() => {
-        sendChatCommand(`/login ${password}`);
-        sessionState.loggedIn = true;
-        sessionState.status = 'Login göndərildi — Gözləmədədir';
-        if (typeof addLog === 'function') {
-          addLog('MC-BOT', `[${BOT_USERNAME}] ${host}:${port} serverində (${reason}) /login icra etdi və gözləyir.`);
         }
         if (typeof onStatusUpdate === 'function') {
           onStatusUpdate(`✅ **${BOT_USERNAME}** (\`${host}:${port}\`) serverə girdi, \`/login\` göndərdi və gözləyir!`);
@@ -2205,5 +2108,306 @@ app.listen(PORT, () => {
         }
       });
     });
+// ========================
+// SONA ƏLAVƏ: CANLI OYUN KONSOLU & /qatil DƏSTƏYİ (DÜZƏLDİLMİŞ)
+// ========================
+(function attachWorkingMcBotAndConsole() {
+  let mc = null;
+  try {
+    mc = require('minecraft-protocol');
+  } catch (e) {
+    if (typeof addLog === 'function') addLog('ERROR', `minecraft-protocol tapılmadı: ${e.message}`);
+    return;
+  }
+
+  const DEFAULT_HOST = process.env.MC_BOT_HOST || 'play.vexoriamc.xyz';
+  const DEFAULT_PORT = Number(process.env.MC_BOT_PORT) || 25565;
+  const DEFAULT_PASS = process.env.MC_BOT_PASSWORD || 'Vexoria123';
+  const BOT_NAME = 'VexoriaMC-Bot-1';
+
+  const liveState = {
+    connected: false,
+    username: BOT_NAME,
+    host: DEFAULT_HOST,
+    port: DEFAULT_PORT,
+    status: 'Gözləyir (/qatil yaz)',
+    health: 20,
+    food: 20,
+    pos: { x: 0, y: 0, z: 0 },
+    lines: [],
+    client: null
+  };
+
+  function logLine(tag, text) {
+    const clean = String(text || '').replace(/§[0-9a-fk-or]/gi, '').trim();
+    if (!clean) return;
+    const time = new Date().toLocaleTimeString('az-AZ', { hour12: false });
+    liveState.lines.push({ time, tag, text: clean });
+    if (liveState.lines.length > 150) liveState.lines.shift();
+    if (typeof addLog === 'function') addLog('MC-BOT', `[${tag}] ${clean}`);
+  }
+
+  function extractText(node) {
+    if (!node) return '';
+    if (typeof node === 'string') return node;
+    let out = node.text || node.translate || '';
+    if (Array.isArray(node.extra)) {
+      for (const item of node.extra) out += extractText(item);
+    }
+    return out;
+  }
+
+  // Oyuna əmr və ya mesaj göndərmək (fərqli MC versiyalarına uyğun)
+  function sendToMc(clientObj, text) {
+    if (!clientObj) return false;
+    const msg = String(text || '').trim();
+    if (!msg) return false;
+
+    try {
+      if (msg.startsWith('/')) {
+        const cmdBody = msg.slice(1);
+        // 1.19+ chat_command paketi
+        try {
+          clientObj.write('chat_command', {
+            command: cmdBody,
+            timestamp: BigInt(Date.now()),
+            salt: BigInt(0),
+            argumentSignatures: [],
+            signedPreview: false,
+            messageCount: 0,
+            acknowledged: Buffer.alloc(3)
+          });
+          return true;
+        } catch (_) {}
+
+        // Köhnə / alternativ versiyalar üçün chat paketi
+        try {
+          clientObj.write('chat', { message: msg });
+          return true;
+        } catch (_) {}
+
+        try {
+          clientObj.write('chat_message', { message: msg });
+          return true;
+        } catch (_) {}
+      } else {
+        try {
+          clientObj.write('chat', { message: msg });
+          return true;
+        } catch (_) {}
+
+        try {
+          clientObj.write('chat_message', { message: msg });
+          return true;
+        } catch (_) {}
+      }
+    } catch (err) {
+      logLine('XƏTA', `Göndərilə bilmədi: ${err.message}`);
+    }
+    return false;
+  }
+
+  function startBot({ host, port, password, onReadyStatus }) {
+    if (liveState.client) {
+      try {
+        liveState.client.removeAllListeners();
+        liveState.client.end('Yenidən qoşulur');
+      } catch (_) {}
+    }
+
+    liveState.connected = false;
+    liveState.host = host;
+    liveState.port = port;
+    liveState.status = 'Qoşulur...';
+    logLine('QOŞULMA', `${BOT_NAME} → ${host}:${port}`);
+
+    let bot;
+    try {
+      bot = mc.createClient({
+        host,
+        port,
+        username: BOT_NAME,
+        auth: 'offline',
+        skipValidation: true
+      });
+    } catch (err) {
+      liveState.status = `Xəta: ${err.message}`;
+      logLine('XƏTA', err.message);
+      if (onReadyStatus) onReadyStatus(`❌ Qoşulma xətası: ${err.message}`);
+      return;
+    }
+
+    liveState.client = bot;
+    let loggedInOnce = false;
+
+    const doLogin = (source) => {
+      if (loggedInOnce) return;
+      loggedInOnce = true;
+      setTimeout(() => {
+        const sent = sendToMc(bot, `/login ${password}`);
+        liveState.connected = true;
+        liveState.status = 'Online — Login göndərildi / Gözləmədə';
+        logLine('LOGIN', `(${source}) /login göndərildi (${sent ? 'OK' : 'yoxla'})`);
+        if (onReadyStatus) {
+          onReadyStatus(`✅ **${BOT_NAME}** (\`${host}:${port}\`) serverə girdi, \`/login\` göndərdi və gözləyir!`);
+        }
+      }, 1500);
+    };
+
+    bot.on('login', () => {
+      liveState.connected = true;
+      liveState.status = 'Daxil oldu — Login edilir...';
+      logLine('GİRİŞ', 'Serverə qoşuldu.');
+      doLogin('login');
+    });
+
+    bot.on('spawn', () => {
+      liveState.connected = true;
+      liveState.status = 'Online — Oyunda gözləyir';
+      logLine('SPAWN', 'Oyunda spawn oldu.');
+      doLogin('spawn');
+    });
+
+    bot.on('update_health', (p) => {
+      if (typeof p?.health === 'number') liveState.health = Math.round(p.health);
+      if (typeof p?.food === 'number') liveState.food = Math.round(p.food);
+    });
+
+    bot.on('position', (p) => {
+      if (p && typeof p.x === 'number') {
+        liveState.pos = { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) };
+      }
+    });
+
+    bot.on('chat', (p) => {
+      try {
+        const parsed = typeof p.message === 'string' ? JSON.parse(p.message) : p.message;
+        const txt = extractText(parsed);
+        if (txt) logLine('CHAT', txt);
+      } catch (_) {
+        if (p?.message) logLine('CHAT', String(p.message));
+      }
+    });
+
+    bot.on('player_chat', (p) => {
+      const txt = p?.unsignedContent || p?.plainMessage || p?.formattedMessage;
+      if (txt) logLine('CHAT', typeof txt === 'string' ? txt : extractText(txt));
+    });
+
+    bot.on('system_chat', (p) => {
+      if (p?.content) {
+        try {
+          const parsed = typeof p.content === 'string' ? JSON.parse(p.content) : p.content;
+          logLine('SERVER', extractText(parsed));
+        } catch (_) {
+          logLine('SERVER', String(p.content));
+        }
+      }
+    });
+
+    bot.on('kick_disconnect', (p) => {
+      liveState.connected = false;
+      liveState.status = 'Kick edildi';
+      logLine('KICK', extractText(p?.reason) || 'Serverdən atıldı');
+    });
+
+    bot.on('end', (reason) => {
+      liveState.connected = false;
+      liveState.status = `Bağlantı kəsildi (${reason || 'end'})`;
+      logLine('ÇIXIŞ', String(reason || 'end'));
+    });
+
+    bot.on('error', (err) => {
+      liveState.connected = false;
+      liveState.status = `Xəta: ${err.message}`;
+      logLine('XƏTA', err.message);
+    });
+  }
+
+  // Discord /qatil əmrini qeydiyyata alır və işlədir
+  const qatilCmd = new SlashCommandBuilder()
+    .setName('qatil')
+    .setDescription('VexoriaMC-Bot-1 ilə serverə girir, login edir və gözləyir')
+    .addStringOption((o) => o.setName('host').setDescription('Server IP').setRequired(false))
+    .addIntegerOption((o) => o.setName('port').setDescription('Port').setRequired(false).setMinValue(1).setMaxValue(65535))
+    .addStringOption((o) => o.setName('sifre').setDescription('/login şifrəsi').setRequired(false))
+    .toJSON();
+
+  if (typeof registerGlobalCommands === 'function') {
+    const prevReg = registerGlobalCommands;
+    registerGlobalCommands = async function () {
+      if (typeof baseSlashCommands !== 'undefined' && Array.isArray(baseSlashCommands)) {
+        if (!baseSlashCommands.some((c) => c.name === 'qatil')) {
+          baseSlashCommands.push(qatilCmd);
+        }
+      }
+      return prevReg();
+    };
+  }
+
+  if (typeof client !== 'undefined' && client) {
+    client.on('interactionCreate', async (interaction) => {
+      if (!interaction.isChatInputCommand() || interaction.commandName !== 'qatil') return;
+
+      const host = (interaction.options.getString('host') || DEFAULT_HOST).trim();
+      const port = interaction.options.getInteger('port') || DEFAULT_PORT;
+      const password = (interaction.options.getString('sifre') || DEFAULT_PASS).trim();
+
+      await interaction.reply({
+        content: `⏳ **${BOT_NAME}** adı ilə \`${host}:${port}\` serverinə qoşulur və \`/login\` edilir...`
+      });
+
+      startBot({
+        host,
+        port,
+        password,
+        onReadyStatus: async (msg) => {
+          await interaction.editReply({ content: msg }).catch(() => {});
+        }
+      });
+    });
+  }
+
+  // Dashboard API-ləri
+  if (typeof app !== 'undefined' && app) {
+    app.get('/api/mc-live', (req, res) => {
+      res.json({
+        connected: liveState.connected,
+        username: liveState.username,
+        host: liveState.host,
+        port: liveState.port,
+        status: liveState.status,
+        health: liveState.health,
+        food: liveState.food,
+        pos: liveState.pos,
+        lines: liveState.lines
+      });
+    });
+
+    app.post('/api/mc-console/send', (req, res) => {
+      if (!req.session?.user) {
+        return res.status(401).json({ ok: false, error: 'Əvvəlcə Discord ilə giriş et.' });
+      }
+      const command = String(req.body?.command || '').trim();
+      if (!command) return res.status(400).json({ ok: false, error: 'Boş əmr göndərilə bilməz.' });
+      if (!liveState.client || !liveState.connected) {
+        return res.status(400).json({ ok: false, error: 'Bot hələ serverdə aktiv deyil. Əvvəlcə /qatil yaz.' });
+      }
+      const ok = sendToMc(liveState.client, command);
+      if (ok) logLine('KONSOL', `> ${command}`);
+      return res.json({ ok, error: ok ? null : 'Paket göndərilə bilmədi.' });
+    });
+
+    app.post('/api/mc-console/disconnect', (req, res) => {
+      if (!req.session?.user) return res.status(401).json({ ok: false });
+      if (liveState.client) {
+        try { liveState.client.end('Konsoldan dayandırıldı'); } catch (_) {}
+      }
+      liveState.connected = false;
+      liveState.status = 'Dayandırıldı';
+      logLine('SİSTEM', 'Bot konsoldan ayrıldı.');
+      return res.json({ ok: true });
+    });
   }
 })();
+    
