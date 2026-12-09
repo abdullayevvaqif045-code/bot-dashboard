@@ -652,75 +652,123 @@
 
   var qs = new URLSearchParams(window.location.search);
   var tab = qs.get('tab') || 'overview';
+  var gQuery = qs.get('guild') ? '&guild=' + encodeURIComponent(qs.get('guild')) : '';
 
-  if (!sb.querySelector('a[href*="tab=mclive"]')) {
-    var btn = document.createElement('a');
-    btn.className = 'nav-item' + (tab === 'mclive' ? ' active' : '');
-    btn.href = '/?tab=mclive';
-    btn.textContent = '🖥️ Canlı Oyun & Konsol';
-    sb.appendChild(btn);
+  if (!sb.querySelector('a[href*="tab=aibuilder"]')) {
+    var nav = document.createElement('a');
+    nav.className = 'nav-item' + (tab === 'aibuilder' ? ' active' : '');
+    nav.href = '/?tab=aibuilder' + gQuery;
+    nav.innerHTML = '<span>🤖 AI Komut & .SK</span><span class="pill">AI</span>';
+
+    var logsEl = sb.querySelector('a[href*="tab=logs"]');
+    if (logsEl) {
+      sb.insertBefore(nav, logsEl);
+    } else {
+      sb.appendChild(nav);
+    }
   }
 
-  if (tab !== 'mclive') return;
+  if (tab !== 'aibuilder') return;
 
-  main.innerHTML =
-    '<div class="panel-card">' +
-      '<h3>🖥️ VexoriaMC-Bot-1 — Canlı Oyun & Konsol</h3>' +
-      '<div id="mcInfo" style="margin-bottom:10px;color:#9aa5b8;">Yüklənir...</div>' +
-      '<div id="mcLog" class="log-box" style="height:320px;max-height:320px;background:#07090d;"></div>' +
-      '<form id="mcForm" style="display:flex;gap:10px;margin-top:12px;">' +
-        '<input type="text" id="mcCmd" placeholder="Əmr və ya mesaj yaz (məs: /login 123456, /spawn)..." />' +
-        '<button type="submit" class="btn">Göndər</button>' +
-      '</form>' +
-      '<div id="mcErr" style="color:#fca5a5;font-size:13px;margin-top:8px;"></div>' +
-    '</div>';
+  var topbar = main.querySelector('.topbar');
+  main.innerHTML = '';
+  if (topbar) main.appendChild(topbar);
 
-  var infoEl = document.getElementById('mcInfo');
-  var logEl = document.getElementById('mcLog');
-  var formEl = document.getElementById('mcForm');
-  var cmdEl = document.getElementById('mcCmd');
-  var errEl = document.getElementById('mcErr');
+  var card = document.createElement('div');
+  card.className = 'panel-card';
+  card.innerHTML =
+    '<h3>🤖 AI Komut & .SK Skript Yaradıcı</h3>' +
+    '<p style="color:#9aa5b8;font-size:13px;margin-top:0;">Nə istədiyini yaz — AI sənə uyğun komutu və/və ya Minecraft <code>.sk</code> skriptini hazırlasın.</p>' +
+    '<form id="aiBuildForm">' +
+      '<label for="aiBuildMode">Növ Seç</label>' +
+      '<select id="aiBuildMode" name="mode">' +
+        '<option value="both">⚡ Komut + .SK Skript</option>' +
+        '<option value="skript">📜 Yalnız .SK (Skript)</option>' +
+        '<option value="command">🛠️ Yalnız Komut</option>' +
+      '</select>' +
+      '<label for="aiBuildPrompt">İstəyin</label>' +
+      '<textarea id="aiBuildPrompt" name="prompt" placeholder="Məs: Oyunçular /kit vip yazanda 24 saatdan bir VIP kit alsın və ya /qaydalar komutu yaransın..." required></textarea>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">' +
+        '<button type="submit" class="btn" id="aiBuildSubmit">✨ Yarat</button>' +
+        '<button type="button" class="btn btn-secondary" id="aiCopyBtn">📋 Kopyala</button>' +
+        '<button type="button" class="btn btn-secondary" id="aiDownloadSkBtn">⬇️ .sk Yüklə</button>' +
+      '</div>' +
+    '</form>' +
+    '<div id="aiBuildStatus" style="margin-top:12px;font-size:13px;color:#9aa5b8;"></div>' +
+    '<div id="aiBuildOutput" class="log-box" style="margin-top:12px;min-height:240px;max-height:460px;white-space:pre-wrap;font-family:ui-monospace,monospace;">Nəticə burada görünəcək...</div>';
 
-  formEl.addEventListener('submit', function (e) {
+  main.appendChild(card);
+
+  var form = document.getElementById('aiBuildForm');
+  var modeEl = document.getElementById('aiBuildMode');
+  var promptEl = document.getElementById('aiBuildPrompt');
+  var submitBtn = document.getElementById('aiBuildSubmit');
+  var copyBtn = document.getElementById('aiCopyBtn');
+  var dlBtn = document.getElementById('aiDownloadSkBtn');
+  var statusEl = document.getElementById('aiBuildStatus');
+  var outEl = document.getElementById('aiBuildOutput');
+
+  var lastRawOutput = '';
+
+  form.addEventListener('submit', function (e) {
     e.preventDefault();
-    errEl.textContent = '';
-    var v = cmdEl.value.trim();
-    if (!v) return;
-    cmdEl.value = '';
-    fetch('/api/mc-console/send', {
+    var text = promptEl.value.trim();
+    if (!text) return;
+
+    submitBtn.disabled = true;
+    statusEl.style.color = '#fcd34d';
+    statusEl.textContent = '⏳ AI hazırlayır...';
+
+    fetch('/api/ai-build', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: v })
+      body: JSON.stringify({ prompt: text, mode: modeEl.value })
     })
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (!d.ok) errEl.textContent = d.error || 'Xəta';
-        loadMc();
+        submitBtn.disabled = false;
+        if (!d.ok) {
+          statusEl.style.color = '#fca5a5';
+          statusEl.textContent = '⚠️ ' + (d.error || 'Xəta baş verdi');
+          return;
+        }
+        lastRawOutput = d.output || '';
+        statusEl.style.color = '#86efac';
+        statusEl.textContent = '✅ Hazırdır!';
+        outEl.textContent = lastRawOutput;
       })
-      .catch(function () { errEl.textContent = 'Sorğu xətası'; });
+      .catch(function (err) {
+        submitBtn.disabled = false;
+        statusEl.style.color = '#fca5a5';
+        statusEl.textContent = '⚠️ ' + err.message;
+      });
   });
 
-  function loadMc() {
-    fetch('/api/mc-live')
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        infoEl.textContent =
-          d.username + ' | ' + d.host + ':' + d.port +
-          ' | Status: ' + d.status +
-          ' | ❤️ ' + d.health + ' 🍖 ' + d.food +
-          ' | Pos: ' + d.pos.x + ', ' + d.pos.y + ', ' + d.pos.z;
+  copyBtn.addEventListener('click', function () {
+    if (!lastRawOutput) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastRawOutput).then(function () {
+        statusEl.style.color = '#86efac';
+        statusEl.textContent = '📋 Panoya kopyalandı!';
+      }).catch(function () {});
+    }
+  });
 
-        if (Array.isArray(d.lines)) {
-          logEl.innerHTML = d.lines.map(function (x) {
-            return '<div class="log-line">[' + x.time + '] <b>' + x.tag + '</b>: ' + x.text + '</div>';
-          }).join('');
-        }
-      })
-      .catch(function () {});
-  }
+  dlBtn.addEventListener('click', function () {
+    var contentToSave = lastRawOutput || '';
+    var match = contentToSave.match(/```(?:skript|sk)?\s*([\s\S]*?)```/i);
+    var skCode = match ? match[1].trim() : contentToSave;
+    if (!skCode) return;
 
-  loadMc();
-  setInterval(loadMc, 1500);
+    var blob = new Blob([skCode], { type: 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'vexoria-script.sk';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
 })();
 </script>
-
