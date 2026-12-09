@@ -210,7 +210,7 @@ const { settings } = require('./store');
 
 const MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim();
 const KEY = (process.env.GEMINI_API_KEY || '').trim();
-const BRAND = (process.env.BRAND_NAME || 'VexoriaMc').trim();
+const BRAND = (process.env.BRAND_NAME || 'VexoriaMC-Bot').trim();
 const MC_ADDR = (process.env.MC_SERVER_ADDRESS || '').trim();
 
 const COOLDOWN_MS = 10000; // kişi başına istek aralığı (spam/maliyet koruması)
@@ -228,7 +228,7 @@ const SYSTEM = [
 ].filter(Boolean).join('\n');
 
 function channelAllowed(guildId, channelId) {
-  const restrict = settings.get(guildId, 'ai_channel');
+  const restrict = settings.get(guildId, '🤖・ai-chat');
   return !restrict || restrict === channelId;
 }
 
