@@ -203,102 +203,84 @@ function isAdminMember(interaction) {
 }
 
 
-// ========================
-// AI MÜHƏRRİKİ (GEMINI + OPENAI)
-// ========================
-async function askGemini(cleanPrompt, systemPrompt) {
-  if (!GEMINI_API_KEY) throw new Error('GEMINI_API_KEY təyin edilməyib');
+// Yapay zeka asistanı (Google Gemini / AI Studio). Bot bir mesajda etiketlenince
+// (@VexoriaMc ...) devreye girer ve kullanıcının yazdığı dilde (Azerbaycanca,
+// Türkçe, vb.) yanıt verir. GEMINI_API_KEY ayarlı değilse sessizce devre dışı kalır.
+const { settings } = require('./store');
 
-  const promptText = `${systemPrompt || 'Sən köməksevər AI asistansan.'}\n\nİstifadəçi: ${cleanPrompt}\nCavab (qısa və aydın):`;
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-  let lastError;
+const MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim();
+const KEY = (process.env.GEMINI_API_KEY || '').trim();
+const BRAND = (process.env.BRAND_NAME || 'VexoriaMc').trim();
+const MC_ADDR = (process.env.MC_SERVER_ADDRESS || '').trim();
 
-  for (const model of models) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
-      const res = await axios.post(
-        url,
-        {
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: promptText }]
-            }
-          ],
-          generationConfig: {
-            maxOutputTokens: 600,
-            temperature: 0.7
-          }
-        },
-        { timeout: 12000 }
-      );
-      const parts = res.data?.candidates?.[0]?.content?.parts || [];
-      const reply = parts.map((p) => p.text || '').join('').trim();
-      if (reply) return reply.slice(0, 1800);
-    } catch (err) {
-      lastError = err;
-    }
-  }
+const COOLDOWN_MS = 10000; // kişi başına istek aralığı (spam/maliyet koruması)
+const MAX_IN = 1500; // kullanıcı mesajından alınacak maksimum karakter
+const cooldown = new Map(); // userId -> son istek zamanı (ms)
 
-  throw lastError || new Error('Gemini cavab qaytarmadı');
+const SYSTEM = [
+  `Sen ${BRAND} adlı bir Minecraft sunucusunun Discord sunucusunda çalışan, yardımsever ve samimi bir yapay zeka asistanısın.`,
+  'Kullanıcı hangi dilde yazdıysa o dilde (Azerbaycan Türkçesi, Türkiye Türkçesi veya başka bir dil) cevap ver.',
+  'Kısa ve net cevaplar ver, gereksiz uzatma; Discord sohbetine uygun, samimi bir üslup kullan.',
+  'Minecraft, oyun mekanikleri, sunucu kuralları ve komutlar hakkında yardımcı olabilirsin.',
+  MC_ADDR ? `Sunucu adresi sorulursa şunu paylaş: ${MC_ADDR}` : null,
+  'Yetkili kararları, cezalar veya banlar hakkında kesin hüküm verme; bu tür konularda kullanıcıyı sunucunun yetkili ekibine yönlendir.',
+  'Küfür, hakaret, hile/exploit, yasa dışı ya da zararlı isteklere yardım etme; kibarca reddet.',
+].filter(Boolean).join('\n');
+
+function channelAllowed(guildId, channelId) {
+  const restrict = settings.get(guildId, 'ai_channel');
+  return !restrict || restrict === channelId;
 }
 
-async function askOpenAI(cleanPrompt, systemPrompt) {
-  if (!OPENAI_API_KEY) throw new Error('OPENAI_API_KEY təyin edilməyib');
-
-  const res = await axios.post(
-    'https://api.openai.com/v1/chat/completions',
-    {
-      model: 'gpt-4o-mini',
-      messages: [
-        { role: 'system', content: systemPrompt || 'Sən köməksevər AI asistansan.' },
-        { role: 'user', content: cleanPrompt }
-      ],
-      max_tokens: 500,
-      temperature: 0.7
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      timeout: 12000
-    }
-  );
-  const reply = res.data?.choices?.[0]?.message?.content;
-  return reply ? reply.trim().slice(0, 1800) : null;
+function hitCooldown(userId) {
+  const now = Date.now(), last = cooldown.get(userId) || 0;
+  if (now - last < COOLDOWN_MS) return true;
+  cooldown.set(userId, now);
+  return false;
 }
 
-async function generateAIReply(userPrompt, systemPrompt) {
-  const cleanPrompt = (userPrompt || '').trim();
-  if (!cleanPrompt) return 'Buyur, nə soruşmaq istəyirsən?';
-
-  if (GEMINI_API_KEY) {
-    try {
-      const gemReply = await askGemini(cleanPrompt, systemPrompt);
-      if (gemReply) return gemReply;
-    } catch (err) {
-      const detail = err.response?.data?.error?.message || err.message;
-      addLog('ERROR', `Gemini xətası: ${detail}`);
-    }
-  }
-
-  if (OPENAI_API_KEY) {
-    try {
-      const oaiReply = await askOpenAI(cleanPrompt, systemPrompt);
-      if (oaiReply) return oaiReply;
-    } catch (err) {
-      const detail = err.response?.data?.error?.message || err.message;
-      addLog('ERROR', `OpenAI xətası: ${detail}`);
-    }
-  }
-
-  if (!GEMINI_API_KEY && !OPENAI_API_KEY) {
-    return '⚠️ AI açarı tapılmadı. Render-də `GEMINI_API_KEY` və ya `OPENAI_API_KEY` əlavə et.';
-  }
-
-  return '⚠️ AI xidmətinə qoşularkən xəta baş verdi. Zəhmət olmasa biraz sonra yenidən yoxla.';
+async function ask(promptText) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${KEY}`;
+  const body = {
+    contents: [{ role: 'user', parts: [{ text: promptText.slice(0, MAX_IN) }] }],
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    generationConfig: { maxOutputTokens: 500, temperature: 0.7 },
+  };
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+  if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(`Gemini ${r.status}: ${t.slice(0, 200)}`); }
+  const j = await r.json();
+  const blocked = j?.promptFeedback?.blockReason;
+  if (blocked) return null;
+  const parts = j?.candidates?.[0]?.content?.parts || [];
+  return parts.map((p) => p.text || '').join('').trim() || null;
 }
+
+// mesajı işler; true dönerse çağıran taraf başka bir şey yapmamalı
+async function onMention(msg, client) {
+  if (!KEY) return false; // ayarlı değilse özelliği sessizce atla
+  if (!msg.mentions.users.has(client.user.id)) return false;
+  const g = msg.guild;
+  if (!channelAllowed(g.id, msg.channelId)) return false;
+  const text = msg.content.replace(/<@!?\d+>/g, '').replace(/<@&\d+>/g, '').trim();
+  if (!text) return false;
+  if (hitCooldown(msg.author.id)) { await msg.react('⏳').catch(() => {}); return true; }
+  await msg.channel.sendTyping().catch(() => {});
+  try {
+    const answer = await ask(text);
+    if (!answer) { await msg.reply({ content: 'Bu isteğe şu an yanıt veremiyorum, başka bir şekilde sorar mısın?', allowedMentions: { repliedUser: true } }).catch(() => {}); return true; }
+    const chunks = answer.match(/[\s\S]{1,1900}/g) || [answer];
+    for (let i = 0; i < chunks.length; i++) {
+      const payload = { content: chunks[i], allowedMentions: { repliedUser: true } };
+      await (i === 0 ? msg.reply(payload) : msg.channel.send(payload)).catch(() => {});
+    }
+  } catch (e) {
+    console.error('Gemini hatası:', e.message);
+    await msg.reply({ content: 'Yapay zeka asistanı şu anda yanıt veremedi, biraz sonra tekrar dene.', allowedMentions: { repliedUser: true } }).catch(() => {});
+  }
+  return true;
+}
+
+module.exports = { onMention };
 
 // ========================
 // 4 AYRI TİCKET PANELİ + XÜSUSİ PANEL
