@@ -759,119 +759,126 @@
     if (logsLink) sidebar.insertBefore(link, logsLink);
     else sidebar.appendChild(link);
 
-    if (activeTab !== 'mclive') return;
+<script>
+(function () {
+  var sidebar = document.querySelector('.sidebar');
+  var main = document.querySelector('.main');
+  if (!sidebar || !main) return;
 
-    const topbar = main.querySelector('.topbar');
-    main.innerHTML = '';
-    if (topbar) main.appendChild(topbar);
+  var qs = new URLSearchParams(window.location.search);
+  var tab = qs.get('tab') || 'overview';
+  var gQuery = qs.get('guild') ? '&guild=' + encodeURIComponent(qs.get('guild')) : '';
 
-    const view = document.createElement('div');
-    view.innerHTML = `
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-label">Bot & Server</div>
-          <div class="stat-value" id="mcName" style="font-size:17px;">VexoriaMC-Bot-1</div>
-          <div id="mcHost" style="font-size:12px;color:#9aa5b8;margin-top:4px;">play.vexoriamc.xyz</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Status</div>
-          <div class="stat-value" id="mcStatus" style="font-size:16px;">Yüklənir...</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Can / Aclıq</div>
-          <div class="stat-value" id="mcStats" style="font-size:18px;">❤️ 20 | 🍖 20</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Koordinat (X / Y / Z)</div>
-          <div class="stat-value" id="mcPos" style="font-size:18px;">0 / 0 / 0</div>
-        </div>
-      </div>
+  var nav = document.createElement('a');
+  nav.className = 'nav-item' + (tab === 'mclive' ? ' active' : '');
+  nav.href = '/?tab=mclive' + gQuery;
+  nav.innerHTML = '<span>🖥️ Canlı Oyun & Konsol</span><span class="pill pill-ok">LIVE</span>';
 
-      <div class="panel-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-          <h3 style="margin:0;">🖥️ Canlı Oyun Ekranı & Konsol</h3>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-secondary" id="btnSpawn">/spawn</button>
-            <button type="button" class="btn btn-secondary" id="btnList">/list</button>
-            <button type="button" class="btn btn-danger" id="btnStop">Çıxar</button>
-          </div>
-        </div>
+  var logsEl = sidebar.querySelector('a[href*="tab=logs"]');
+  if (logsEl) {
+    sidebar.insertBefore(nav, logsEl);
+  } else {
+    sidebar.appendChild(nav);
+  }
 
-        <div id="mcFeed" class="log-box" style="height:350px;max-height:350px;background:#07090d;">
-          <div style="color:#9aa5b8;">Oyun axını gözlənilir...</div>
-        </div>
+  if (tab !== 'mclive') return;
 
-        <form id="mcSendForm" style="display:flex;gap:10px;margin-top:12px;">
-          <input type="text" id="mcInput" placeholder="Əmr və ya mesaj yaz (məs: /login 123456, /spawn, Salam)..." autocomplete="off" />
-          <button type="submit" class="btn" style="white-space:nowrap;">Göndər</button>
-        </form>
-        <div id="mcErr" style="font-size:13px;color:#fca5a5;margin-top:8px;"></div>
-      </div>
-    `;
-    main.appendChild(view);
+  var topbar = main.querySelector('.topbar');
+  main.innerHTML = '';
+  if (topbar) main.appendChild(topbar);
 
-    const feed = document.getElementById('mcFeed');
-    const sendForm = document.getElementById('mcSendForm');
-    const input = document.getElementById('mcInput');
-    const errBox = document.getElementById('mcErr');
+  var box = document.createElement('div');
+  box.innerHTML =
+    '<div class="stats-grid">' +
+      '<div class="stat-card"><div class="stat-label">Bot & Server</div><div class="stat-value" id="mName" style="font-size:17px;">VexoriaMC-Bot-1</div><div id="mAddr" style="font-size:12px;color:#9aa5b8;margin-top:4px;">play.vexoriamc.xyz</div></div>' +
+      '<div class="stat-card"><div class="stat-label">Status</div><div class="stat-value" id="mStat" style="font-size:16px;">Yüklənir...</div></div>' +
+      '<div class="stat-card"><div class="stat-label">Can / Aclıq</div><div class="stat-value" id="mVit" style="font-size:18px;">❤️ 20 | 🍖 20</div></div>' +
+      '<div class="stat-card"><div class="stat-label">Koordinat (X / Y / Z)</div><div class="stat-value" id="mPos" style="font-size:18px;">0 / 0 / 0</div></div>' +
+    '</div>' +
+    '<div class="panel-card">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">' +
+        '<h3 style="margin:0;">🖥️ Canlı Oyun & Konsol</h3>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<button type="button" class="btn btn-secondary" id="mSpawnBtn">/spawn</button>' +
+          '<button type="button" class="btn btn-secondary" id="mListBtn">/list</button>' +
+          '<button type="button" class="btn btn-danger" id="mStopBtn">Çıxar</button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="mFeed" class="log-box" style="height:350px;max-height:350px;background:#07090d;"><div style="color:#9aa5b8;">Oyun axını gözlənilir...</div></div>' +
+      '<form id="mForm" style="display:flex;gap:10px;margin-top:12px;">' +
+        '<input type="text" id="mInput" placeholder="Əmr və ya mesaj yaz (məs: /login 123456, /spawn, Salam)..." autocomplete="off" />' +
+        '<button type="submit" class="btn" style="white-space:nowrap;">Göndər</button>' +
+      '</form>' +
+      '<div id="mErr" style="font-size:13px;color:#fca5a5;margin-top:8px;"></div>' +
+    '</div>';
 
-    async function sendCmd(cmd) {
-      errBox.textContent = '';
-      try {
-        const r = await fetch('/api/mc-console/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ command: cmd })
-        });
-        const j = await r.json();
-        if (!j.ok) errBox.textContent = '⚠️ ' + (j.error || 'Xəta baş verdi');
-      } catch (e) {
-        errBox.textContent = '⚠️ Sorğu xətası: ' + e.message;
-      }
-      pollLive();
-    }
+  main.appendChild(box);
 
-    document.getElementById('btnSpawn').addEventListener('click', () => sendCmd('/spawn'));
-    document.getElementById('btnList').addEventListener('click', () => sendCmd('/list'));
-    document.getElementById('btnStop').addEventListener('click', async () => {
-      await fetch('/api/mc-console/disconnect', { method: 'POST' }).catch(() => {});
-      pollLive();
-    });
+  var feed = document.getElementById('mFeed');
+  var form = document.getElementById('mForm');
+  var input = document.getElementById('mInput');
+  var errBox = document.getElementById('mErr');
 
-    sendForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const val = input.value.trim();
-      if (!val) return;
-      input.value = '';
-      await sendCmd(val);
-    });
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
 
-    async function pollLive() {
-      try {
-        const r = await fetch('/api/mc-live');
-        if (!r.ok) return;
-        const d = await r.json();
-        document.getElementById('mcName').textContent = d.username || 'VexoriaMC-Bot-1';
-        document.getElementById('mcHost').textContent = `${d.host}:${d.port}`;
-        document.getElementById('mcStatus').innerHTML = d.connected
-          ? `<span style="color:#86efac;">🟢 ${d.status}</span>`
-          : `<span style="color:#fcd34d;">🟡 ${d.status}</span>`;
-        document.getElementById('mcStats').textContent = `❤️ ${d.health} | 🍖 ${d.food}`;
-        document.getElementById('mcPos').textContent = `${d.pos.x} / ${d.pos.y} / ${d.pos.z}`;
+  function sendCmd(cmd) {
+    errBox.textContent = '';
+    fetch('/api/mc-console/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) errBox.textContent = '⚠️ ' + (d.error || 'Xəta');
+        updateView();
+      })
+      .catch(function (e) {
+        errBox.textContent = '⚠️ ' + e.message;
+      });
+  }
+
+  document.getElementById('mSpawnBtn').addEventListener('click', function () { sendCmd('/spawn'); });
+  document.getElementById('mListBtn').addEventListener('click', function () { sendCmd('/list'); });
+  document.getElementById('mStopBtn').addEventListener('click', function () {
+    fetch('/api/mc-console/disconnect', { method: 'POST' }).then(function () { updateView(); }).catch(function () {});
+  });
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = input.value.trim();
+    if (!v) return;
+    input.value = '';
+    sendCmd(v);
+  });
+
+  function updateView() {
+    fetch('/api/mc-live')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        document.getElementById('mName').textContent = d.username || 'VexoriaMC-Bot-1';
+        document.getElementById('mAddr').textContent = (d.host || '') + ':' + (d.port || '');
+        document.getElementById('mStat').innerHTML = d.connected
+          ? '<span style="color:#86efac;">🟢 ' + esc(d.status) + '</span>'
+          : '<span style="color:#fcd34d;">🟡 ' + esc(d.status) + '</span>';
+        document.getElementById('mVit').textContent = '❤️ ' + d.health + ' | 🍖 ' + d.food;
+        document.getElementById('mPos').textContent = d.pos.x + ' / ' + d.pos.y + ' / ' + d.pos.z;
 
         if (Array.isArray(d.lines) && d.lines.length > 0) {
-          const atBottom = feed.scrollHeight - feed.scrollTop <= feed.clientHeight + 40;
-          feed.innerHTML = d.lines.map(item => {
-            const safe = String(item.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            return `<div class="log-line"><span style="color:#9aa5b8;">[${item.time}]</span> <span class="pill">${item.tag}</span> <span>${safe}</span></div>`;
+          var bottom = feed.scrollHeight - feed.scrollTop <= feed.clientHeight + 40;
+          feed.innerHTML = d.lines.map(function (item) {
+            return '<div class="log-line"><span style="color:#9aa5b8;">[' + esc(item.time) + ']</span> <span class="pill">' + esc(item.tag) + '</span> <span>' + esc(item.text) + '</span></div>';
           }).join('');
-          if (atBottom) feed.scrollTop = feed.scrollHeight;
+          if (bottom) feed.scrollTop = feed.scrollHeight;
         }
-      } catch (_) {}
-    }
+      })
+      .catch(function () {});
+  }
 
-    pollLive();
-    setInterval(pollLive, 1500);
-  })();
+  updateView();
+  setInterval(updateView, 1500);
+})();
 </script>
-
